@@ -6,7 +6,7 @@ import pytest
 
 pytestmark = pytest.mark.mandatory
 
-pytest.importorskip("metametro.bench.build")
+import metametro.bench.build  # noqa: F401
 
 from metametro.errors import ContractError  # noqa: E402
 

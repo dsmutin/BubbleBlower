@@ -70,3 +70,49 @@ def test_single_strand_pop_removes_only_branch_links() -> None:
     popped, _edit = pop_branch(graph, bubble, 0)
     kept = {link.link_id for link in graph.cdbg.links} - set(bubble.branches[0].links)
     assert {link.link_id for link in popped.cdbg.links} == kept
+
+
+def test_pop_removes_only_matching_orientation_twin() -> None:
+    """Kills P4: a parallel T->S link with different orientation is not the twin of S->T ++ (#1215)."""
+    nodes = [
+        {"id": "S", "sequence": "ACGTACGT", "colors": [0], "coverage": 120.0},
+        {"id": "B", "sequence": "CGCGTA", "colors": [0], "coverage": 90.0},
+        {"id": "T", "sequence": "GGCCTTAA", "colors": [0], "coverage": 120.0},
+    ]
+    links = [
+        _link("eST", "S", "T", "++"),
+        _link("reST", "T", "S", "--"),
+        _link("eSB", "S", "B", "++"),
+        _link("eBT", "B", "T", "++"),
+        _link("reSB", "B", "S", "--"),
+        _link("reBT", "T", "B", "--"),
+        # Parallel link T->S with orientation "++" (NOT the twin of S->T "++") and its twin S->T "--".
+        _link("other_TS", "T", "S", "++"),
+        _link("other_ST", "S", "T", "--"),
+    ]
+    graph = records_to_tocumg(graph_id="p4", colors=COLORS, nodes=nodes, links=links)
+    (bubble,) = detect_bubbles(graph)
+    direct_idx = next(i for i, br in enumerate(bubble.branches) if not br.path)
+    popped, _edit = pop_branch(graph, bubble, direct_idx)
+    remaining_ids = {link.link_id for link in popped.cdbg.links}
+    assert "eST" not in remaining_ids
+    assert "reST" not in remaining_ids
+    assert "other_TS" in remaining_ids
+    assert "other_ST" in remaining_ids
+
+
+def test_malformed_orientation_raises_value_error() -> None:
+    """A one-character orientation raises ValueError on load/split/twin instead of IndexError (#1215)."""
+    import copy
+    from bubbleblower.edits import _twin_orientation
+    from bubbleblower.graph import from_cdbg, split_link_coverage
+
+    graph = _graph([_link(i, s, t, "++") for i, s, t in FORWARD])
+    bad_cdbg = copy.deepcopy(graph.cdbg)
+    bad_cdbg.links[0].orientation = "+"
+    with pytest.raises(ValueError, match="orientation"):
+        from_cdbg(bad_cdbg, node_coverage=dict(graph.node_coverage), link_coverage=dict(graph.link_coverage))
+    with pytest.raises(ValueError, match="orientation"):
+        split_link_coverage(bad_cdbg, graph.node_coverage, {})
+    with pytest.raises(ValueError, match="orientation"):
+        _twin_orientation("+")

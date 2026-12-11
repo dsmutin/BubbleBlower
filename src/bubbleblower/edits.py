@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from metametro.formats.cdbg.model import Link, NodeMap, Unitig
 
 from bubbleblower.detect import Bubble
-from bubbleblower.graph import AssemblyGraph, sequence_hash
+from bubbleblower.graph import AssemblyGraph, normalize_orientation, sequence_hash
 
 
 @dataclass
@@ -77,7 +77,7 @@ _FLIP = {"+": "-", "-": "+"}
 
 def _twin_orientation(orientation: str | None) -> str:
     """Orientation of the reverse-complement copy of a link (``ab`` -> ``flip(b) flip(a)``)."""
-    forward = orientation or "++"
+    forward = normalize_orientation(orientation)
     return _FLIP[forward[1]] + _FLIP[forward[0]]
 
 
@@ -95,7 +95,7 @@ def _with_twins(graph: AssemblyGraph, link_ids: tuple[str, ...]) -> tuple[str, .
         for other in graph.cdbg.links:
             if other.link_id in taken:
                 continue
-            if (other.source, other.target, other.orientation or "++") == want:
+            if (other.source, other.target, normalize_orientation(other.orientation)) == want:
                 chosen.append(other.link_id)
                 taken.add(other.link_id)
                 break

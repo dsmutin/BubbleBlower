@@ -101,7 +101,7 @@ def test_source_and_sink_strands_are_stored_separately(ends: tuple[str, str]) ->
 
 
 def test_ids_match_metametro_strand_bubbles() -> None:
-    bubble_gold = pytest.importorskip("metametro.bench.bubble_gold")
+    from metametro.bench import bubble_gold
     forward = [_link(i, s, t, "++") for i, s, t in FORWARD]
     reverse = [_link(f"r{i}", t, s, "--") for i, s, t in FORWARD]
     cases = [forward, reverse, forward + reverse]

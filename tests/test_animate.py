@@ -137,10 +137,10 @@ def test_edge_labels_colour_edges_without_a_colour_layer(tmp_path: Path, monkeyp
     monkeypatch.setattr(animate, "_write_animation", capture)
     animate_states(frames, edits, tmp_path / "gold.gif", namespace="road type", edge_labels=labels, seconds=1.0)
     assert seen["namespace"] == "road type"
-    assert set(seen["palette"]) == {"primary", "service", "Other", "Unclassified"}
+    assert set(seen["palette"]) == {"primary", "service", "Other", "No label"}
     assert seen["labels"][links[0]] == "primary"
     assert seen["labels"][links[1]] == "Other"
-    assert all(seen["labels"][link_id] == "Unclassified" for link_id in links[2:])
+    assert all(seen["labels"][link_id] == "No label" for link_id in links[2:])
     assert [list(frame.cdbg.colors or []) for frame in frames] == colours_before
 
 
@@ -151,3 +151,73 @@ def test_edge_labels_write_a_gif(tmp_path: Path) -> None:
     assert gif.is_file() and gif.stat().st_size > 0
     with pytest.raises(ValueError, match="not on the graph"):
         animate_states(frames, edits, tmp_path / "layer.gif", namespace="not_a_layer", seconds=1.0)
+
+
+def test_render_roxel_passes_gold_type_edge_labels_and_separates_no_label(tmp_path, monkeypatch) -> None:
+    """Smoke test for figures/resolution/render_roxel.py (kills A2 and A3) and legend separation (#1215)."""
+    import importlib.util
+    from metametro.formats.cfa.io import dump_cfa
+    from metametro.formats.cfa.model import CfaGraph
+
+    bench = tmp_path / "roxel"
+    cfa = CfaGraph(
+        metadata={
+            "schema_version": "1.0",
+            "graph_id": "roxel_tiny",
+            "graph_type": "repeat",
+            "contract": "metagenome_to_graph",
+            "contract_version": "1.0",
+            "features": {"node": {"color_set": "color_set"}, "edge": {"orientation": "orientation", "color_set": "color_set"}},
+        },
+        sequences={"n1": "ACGT", "n2": "TGCA", "n3": "GCTA"},
+        nodes=[
+            {"node_id": "n1", "color_set": ""},
+            {"node_id": "n2", "color_set": ""},
+            {"node_id": "n3", "color_set": ""},
+        ],
+        edges=[
+            {"edge_id": "e1", "source": "n1", "target": "n2", "orientation": "++", "color_set": ""},
+            {"edge_id": "e2", "source": "n1", "target": "n3", "orientation": "++", "color_set": ""},
+        ],
+        colors=[],
+        node_header=["node_id", "color_set"],
+        edge_header=["edge_id", "source", "target", "orientation", "color_set"],
+    )
+    dump_cfa(cfa, bench / "cfa")
+    gt = bench / "ground_truth"
+    gt.mkdir(parents=True, exist_ok=True)
+    (gt / "type_nodes.tsv").write_text("node_id\ttype\n", encoding="utf-8")
+    (gt / "type_edges.tsv").write_text("edge_id\ttype\ne1\tunclassified\n", encoding="utf-8")
+
+    spec = importlib.util.spec_from_file_location(
+        "render_roxel", Path(__file__).resolve().parents[1] / "figures" / "resolution" / "render_roxel.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    captured: dict = {}
+
+    def _fake_animate(frames, edits, out, **kwargs):
+        captured["frames"] = frames
+        captured["edits"] = edits
+        captured["kwargs"] = kwargs
+        from bubbleblower.animate import _label_palette, _pick_label
+
+        labels = kwargs["edge_labels"]
+        vals = {v for vals_t in labels.values() for v in vals_t}
+        palette = _label_palette(vals, kwargs["namespace"])
+        captured["palette"] = palette
+        captured["e1_label"] = _pick_label(list(labels.get("e1", ())))
+        captured["e2_label"] = _pick_label(list(labels.get("e2", ())))
+
+    monkeypatch.setattr(mod, "animate_states", _fake_animate)
+    out = tmp_path / "roxel.gif"
+    assert mod.main(["--cfa", str(bench / "cfa"), "--out", str(out), "--seconds", "1.0"]) == 0
+    assert captured["kwargs"]["namespace"] == "type"
+    assert captured["kwargs"]["edge_labels"] == {"e1": ("unclassified",)}
+    assert captured["e1_label"] == "unclassified"
+    assert captured["e2_label"] == "No label"
+    assert "unclassified" in captured["palette"]
+    assert "No label" in captured["palette"]
+    assert "Unclassified" not in captured["palette"]

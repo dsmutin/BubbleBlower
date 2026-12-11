@@ -18,7 +18,7 @@ from bubbleblower.detect import detect_bubbles
 from bubbleblower.edits import Edit, split_instance
 from bubbleblower.graph import AssemblyGraph
 
-# RColorBrewer Set1. Other is last and grey; Unclassified is near-black.
+# RColorBrewer Set1. Other is last and grey; No label is near-black.
 _SET1 = (
     "#E41A1C",
     "#377EB8",
@@ -180,7 +180,7 @@ def animate_states(
     on screen. It may be zero.
 
     Edge colour is one value of ``namespace`` (Set1). A link with several
-    values of that namespace is Other. A link with none is Unclassified.
+    values of that namespace is Other. A link with none is No label.
     Node colour is degree on a YlGnBu scale fixed from the first graph.
 
     ``edge_labels`` maps a link id to its values, for labels that are not a
@@ -500,13 +500,13 @@ def _label_palette(values: set[str], namespace: str) -> dict[str, str]:
     ordered = sorted(values)
     colours = {label: _SET1[index % len(_SET1)] for index, label in enumerate(ordered)}
     colours["Other"] = _OTHER
-    colours["Unclassified"] = _UNCLASSIFIED
+    colours["No label"] = _UNCLASSIFIED
     return colours
 
 
 def _pick_label(values: list[str]) -> str:
     if not values:
-        return "Unclassified"
+        return "No label"
     if len(values) > 1:
         return "Other"
     return values[0]
@@ -553,9 +553,9 @@ def _write_animation(
     bar = figure.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=bar_axis)
     bar.set_label("Degree (count)", fontsize=8)
     bar.ax.tick_params(labelsize=8)
-    legend_labels = [label for label in palette if label not in {"Other", "Unclassified"}]
+    legend_labels = [label for label in palette if label not in {"Other", "No label"}]
     legend_labels.append("Other")
-    legend_labels.append("Unclassified")
+    legend_labels.append("No label")
     figure.legend(
         handles=[
             Line2D([0], [0], color=palette[label], linewidth=1.5, label=label) for label in legend_labels

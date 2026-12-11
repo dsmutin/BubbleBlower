@@ -171,7 +171,7 @@ def test_unoriented_link_leaves_plus_end() -> None:
 
 def test_bench_without_link_coverage_loads_and_scores(tmp_path, monkeypatch) -> None:
     """Kills S6 (source copy at load_bench_graph call site) and checks twin symmetry."""
-    pytest.importorskip("metametro.bench.build")
+    import metametro.bench.build  # noqa: F401
     from bubbleblower.bench_input import BENCH_ROOT_ENV, load_bench_graph
 
     monkeypatch.delenv(BENCH_ROOT_ENV, raising=False)

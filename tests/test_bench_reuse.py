@@ -6,8 +6,8 @@ import pytest
 
 pytestmark = pytest.mark.mandatory
 
-pytest.importorskip("metametro.bench.build")
-canonical = pytest.importorskip("metametro.bench").__dict__.get("canonical_identity")
+import metametro.bench.build  # noqa: F401
+from metametro.bench import canonical_identity as canonical
 
 from metametro.errors import ContractError  # noqa: E402
 from metametro.tables import read_yaml, write_yaml  # noqa: E402

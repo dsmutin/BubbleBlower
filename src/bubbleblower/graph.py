@@ -93,6 +93,8 @@ class AssemblyGraph:
         """Reject dangling ids, missing coverage, and broken CDBG invariants."""
         validate_cdbg(self.cdbg)
         unitig_ids = {unitig.unitig_id for unitig in self.cdbg.unitigs}
+        for link in self.cdbg.links:
+            normalize_orientation(link.orientation)
         link_ids = {link.link_id for link in self.cdbg.links}
         if set(self.node_coverage) != unitig_ids:
             raise ValueError("node coverage keys do not match unitig ids")
@@ -120,6 +122,8 @@ def from_cdbg(
     A ``_cov_`` token in a unitig id or its CFA member id is read when the
     caller does not pass ``node_coverage``. Link coverage is never invented.
     """
+    for link in cdbg.links:
+        normalize_orientation(link.orientation)
     graph = AssemblyGraph(cdbg=copy.deepcopy(cdbg))
     supplied_nodes = node_coverage is not None
     supplied_links = link_coverage is not None
@@ -150,6 +154,16 @@ def from_cdbg(
 
 
 _FLIP_STRAND = {"+": "-", "-": "+"}
+_VALID_ORIENTATIONS = frozenset({"++", "+-", "-+", "--"})
+
+
+def normalize_orientation(orientation: str | None) -> str:
+    """Validate a link orientation and default ``None`` to ``++``."""
+    if orientation is None:
+        return "++"
+    if orientation not in _VALID_ORIENTATIONS:
+        raise ValueError(f"invalid link orientation {orientation!r}; expected one of ++, +-, -+, -- or None")
+    return orientation
 
 
 def split_link_coverage(
@@ -174,7 +188,7 @@ def split_link_coverage(
     in_sum: dict[tuple[str, str], float] = {}
     by_key: dict[tuple[str, str, str], list[str]] = {}
     for link in cdbg.links:
-        ori = link.orientation or "++"
+        ori = normalize_orientation(link.orientation)
         src_end = (link.source, ori[0])
         tgt_end = (link.target, ori[1])
         out_sum[src_end] = out_sum.get(src_end, 0.0) + node_coverage[link.target]
@@ -183,7 +197,7 @@ def split_link_coverage(
     for link in cdbg.links:
         if link.link_id in filled:
             continue
-        ori = link.orientation or "++"
+        ori = normalize_orientation(link.orientation)
         twin_ori = _FLIP_STRAND[ori[1]] + _FLIP_STRAND[ori[0]]
         twin_ids = by_key.get((link.target, link.source, twin_ori), ())
         twin_val = next((filled[tid] for tid in twin_ids if tid in filled), None)
