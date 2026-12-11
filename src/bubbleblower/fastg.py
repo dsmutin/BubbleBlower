@@ -19,6 +19,4 @@ def load_fastg(path: str | Path, *, k: int, graph_id: str = "fastg") -> Assembly
     if k < 1:
         raise ValueError("k must be positive")
     cfa = fastg_to_cfa(Path(path), k=k, graph_id=graph_id)
-    graph = adopt_cfa(cfa)
-    graph.coverage_source = "megahit_fastg_cov"
-    return graph
+    return adopt_cfa(cfa, coverage_source="megahit_fastg_cov")

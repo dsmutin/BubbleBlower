@@ -12,9 +12,26 @@ from bubbleblower.report import write_result
 from bubbleblower.search import beam_search, greedy_search, mcmc_search
 
 
+def _require_coverage(graph, cdbg: str) -> None:
+    missing_nodes = len(graph.cdbg.unitigs) - len(graph.node_coverage)
+    missing_links = len(graph.cdbg.links) - len(graph.link_coverage)
+    if missing_nodes:
+        raise ValueError(
+            f"CDBG at {cdbg} is missing node coverage for {missing_nodes} unitigs; provide node_coverage.tsv"
+        )
+    if missing_links:
+        raise ValueError(
+            f"CDBG at {cdbg} is missing link coverage for {missing_links} links; provide link_coverage.tsv"
+        )
+
+
 def _resolve_cli(cdbg: str | None, out_dir: str | None, search: str) -> dict:
     """Resolve one graph and optionally write the contracted tables."""
-    graph = load_assembly(cdbg) if cdbg else strain_bubble()
+    if cdbg:
+        graph = load_assembly(cdbg)
+        _require_coverage(graph, cdbg)
+    else:
+        graph = strain_bubble()
     if search == "beam":
         found = beam_search(graph)
     elif search == "mcmc":

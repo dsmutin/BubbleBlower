@@ -10,9 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from metametro.contracts.assembly import gfa_to_cfa
-from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
 
-from bubbleblower.graph import AssemblyGraph, from_cdbg
+from bubbleblower.graph import AssemblyGraph, adopt_cfa
 
 
 def _tags(fields: list[str]) -> dict[str, str]:
@@ -67,13 +66,5 @@ def load_gfa(path: str | Path, *, graph_id: str = "gfa") -> tuple[AssemblyGraph,
     gfa_path = Path(path)
     coverage = _segment_coverage(gfa_path)
     cfa = gfa_to_cfa(gfa_path, graph_id=graph_id, graph_type="repeat")
-    cdbg = cfa_to_cdbg(cfa)
-    node_coverage: dict[str, float] = {}
-    for unitig in cdbg.unitigs:
-        values = [coverage[member] for member in unitig.members]
-        node_coverage[unitig.unitig_id] = sum(values) / len(values)
-    link_coverage = {link.link_id: node_coverage[link.source] for link in cdbg.links}
-    graph = from_cdbg(cdbg, node_coverage, link_coverage)
-    graph.coverage_source = "gfa_dp_or_kc; links without RC use source DP"
-    graph.validate()
+    graph = adopt_cfa(cfa, member_coverage=coverage, coverage_source="gfa_dp_or_kc")
     return graph, {row.cfa_node_id: row.unitig_id for row in graph.cdbg.mapping}

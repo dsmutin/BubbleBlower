@@ -36,3 +36,19 @@ def test_fastg_forward_bubble(tmp_path: Path) -> None:
     bubbles = detect_bubbles(graph)
     assert len(bubbles) == 1
     assert len(bubbles[0].branches) == 2
+
+
+def test_fastg_uses_split_link_coverage(tmp_path: Path) -> None:
+    """FASTG links get twin-symmetric split coverage via adopt_cfa, not source copy (#1214)."""
+    from bubbleblower.graph import split_link_coverage
+
+    path = tmp_path / "k4.fastg"
+    path.write_text(_FASTG, encoding="utf-8")
+    graph = load_fastg(path, k=4, graph_id="k4")
+    expected = split_link_coverage(graph.cdbg, graph.node_coverage, {})
+    for link in graph.cdbg.links:
+        assert graph.link_coverage[link.link_id] == pytest.approx(expected[link.link_id])
+    source = graph.unitig_id_for_member("n000001")
+    out_covs = [graph.link_coverage[l.link_id] for l in graph.cdbg.links if l.source == source]
+    assert out_covs == [pytest.approx(5.0), pytest.approx(5.0)]
+    assert "split" in graph.coverage_source

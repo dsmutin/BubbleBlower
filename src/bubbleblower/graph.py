@@ -206,38 +206,60 @@ def _column(rows: list[dict[str, str]], name: str) -> dict[str, str] | None:
     return {row[key]: row[name] for row in rows}
 
 
-def adopt_cfa(cfa: CfaGraph) -> AssemblyGraph:
+def adopt_cfa(
+    cfa: CfaGraph,
+    *,
+    cdbg: Cdbg | None = None,
+    member_coverage: dict[str, float] | None = None,
+    coverage_source: str | None = None,
+) -> AssemblyGraph:
     """Wrap the ToCUMG that MetaMetro compacts from ``cfa``.
 
-    Unitig ids come from ``cfa_to_cdbg``. This function does not invent nodes
-    or links. A ``coverage`` column, when the CFA declares one, is copied onto
-    unitigs (mean of member nodes) and onto links. A link with no coverage
-    column takes the source unitig's coverage.
+    Unitig ids come from ``cfa_to_cdbg`` (or a pre-compacted ``cdbg``). This
+    function does not invent nodes or links. Node coverage comes from
+    ``member_coverage`` when supplied, otherwise from the CFA ``coverage``
+    column (mean of member nodes). Link coverage comes from the CFA edge
+    ``coverage`` column; any link without coverage is filled by the
+    twin-symmetric :func:`split_link_coverage` rule when every unitig has
+    coverage, and the policy is recorded in ``graph.coverage_source``.
     """
-    cdbg = cfa_to_cdbg(cfa)
-    node_column = _column(cfa.nodes, "coverage")
-    edge_column = _column(cfa.edges, "coverage")
+    if cdbg is None:
+        cdbg = cfa_to_cdbg(cfa)
     node_coverage: dict[str, float] = {}
-    if node_column is not None:
+    if member_coverage is not None:
         for unitig in cdbg.unitigs:
-            values = [float(node_column[member]) for member in unitig.members]
-            node_coverage[unitig.unitig_id] = sum(values) / len(values)
+            values = [member_coverage[member] for member in unitig.members if member in member_coverage]
+            if values:
+                node_coverage[unitig.unitig_id] = sum(values) / len(values)
+    else:
+        node_column = _column(cfa.nodes, "coverage")
+        if node_column is not None:
+            for unitig in cdbg.unitigs:
+                values = [float(node_column[member]) for member in unitig.members if member in node_column]
+                if values:
+                    node_coverage[unitig.unitig_id] = sum(values) / len(values)
+    edge_column = _column(cfa.edges, "coverage")
     link_coverage: dict[str, float] = {}
     if edge_column is not None:
         for link in cdbg.links:
             if link.link_id in edge_column:
                 link_coverage[link.link_id] = float(edge_column[link.link_id])
-    if node_coverage and len(link_coverage) != len(cdbg.links):
-        for link in cdbg.links:
-            link_coverage.setdefault(link.link_id, node_coverage[link.source])
+    missing = len(cdbg.links) - len(link_coverage)
+    split_applied = bool(node_coverage and missing and len(node_coverage) == len(cdbg.unitigs))
+    if split_applied:
+        link_coverage = split_link_coverage(cdbg, node_coverage, link_coverage)
     graph = from_cdbg(
         cdbg,
         node_coverage or None,
         link_coverage or None,
     )
-    if node_coverage:
-        graph.coverage_source = "cfa_coverage_column"
-    graph.validate()
+    base_source = coverage_source or ("cfa_coverage_column" if node_coverage else graph.coverage_source)
+    if split_applied:
+        graph.coverage_source = f"{base_source}; {missing} links without coverage filled by twin-symmetric split"
+    elif coverage_source or node_coverage:
+        graph.coverage_source = base_source
+    if len(graph.node_coverage) == len(cdbg.unitigs) and len(graph.link_coverage) == len(cdbg.links):
+        graph.validate()
     return graph
 
 

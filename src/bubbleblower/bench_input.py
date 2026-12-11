@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from bubbleblower.graph import AssemblyGraph, from_cdbg, split_link_coverage
+from bubbleblower.graph import AssemblyGraph, adopt_cfa
 
 
 BENCH_ROOT_ENV = "BUBBLEBLOWER_BENCH_ROOT"
@@ -142,24 +142,5 @@ def load_bench_graph(
             )
         cfa = filter_colours(cfa, namespaces=namespaces)
         cdbg = filter_colours(cdbg, namespaces=namespaces)
-    node_column = {row["node_id"]: float(row["coverage"]) for row in cfa.nodes if "coverage" in row}
-    edge_column = {row["edge_id"]: float(row["coverage"]) for row in cfa.edges if "coverage" in row}
-    node_coverage: dict[str, float] = {}
-    for unitig in cdbg.unitigs:
-        values = [node_column[member] for member in unitig.members if member in node_column]
-        if values:
-            node_coverage[unitig.unitig_id] = sum(values) / len(values)
-    link_coverage = {
-        link.link_id: edge_column[link.link_id] for link in cdbg.links if link.link_id in edge_column
-    }
-    missing = len(cdbg.links) - len(link_coverage)
-    if node_coverage and missing and len(node_coverage) == len(cdbg.unitigs):
-        link_coverage = split_link_coverage(cdbg, node_coverage, link_coverage)
-    graph = from_cdbg(
-        cdbg,
-        node_coverage=node_coverage or None,
-        link_coverage=link_coverage or None,
-    )
-    if node_coverage and missing and len(node_coverage) == len(cdbg.unitigs):
-        graph.coverage_source = f"cfa_coverage_column; {missing} links without coverage split source coverage by target coverage"
+    graph = adopt_cfa(cfa, cdbg=cdbg, coverage_source="cfa_coverage_column")
     return root, graph

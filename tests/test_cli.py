@@ -37,3 +37,17 @@ def test_cli_search_none_is_greedy_alias(tmp_path, capsys: pytest.CaptureFixture
     """The deprecated value none still runs greedy search."""
     assert main(["--out-dir", str(tmp_path / "out"), "--search", "none"]) == 0
     assert json.loads(capsys.readouterr().out)["search"] == "greedy"
+
+
+def test_cli_missing_link_coverage_raises_value_error(tmp_path) -> None:
+    """CLI --cdbg without link_coverage.tsv raises ValueError instead of KeyError (#1214)."""
+    from metametro.formats.cdbg.io import dump_cdbg
+    from bubbleblower.fixtures import strain_bubble
+
+    graph = strain_bubble()
+    cdbg_dir = tmp_path / "cdbg"
+    dump_cdbg(graph.cdbg, cdbg_dir)
+    rows = ["unitig_id\tcoverage"] + [f"{uid}\t{cov}" for uid, cov in graph.node_coverage.items()]
+    (cdbg_dir / "node_coverage.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="link_coverage.tsv"):
+        main(["--cdbg", str(cdbg_dir)])

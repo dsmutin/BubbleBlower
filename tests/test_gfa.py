@@ -67,3 +67,19 @@ def test_gfa_bubble_and_colour_pop(tmp_path: Path) -> None:
     resolved = resolve_mode(coloured, "colour_pop", max_ratio=0.2)
     assert "E" not in resolved.member_ids()
     assert "A" in resolved.member_ids()
+
+
+def test_gfa_uses_split_link_coverage(tmp_path: Path) -> None:
+    """GFA links get twin-symmetric split coverage via adopt_cfa, not source copy (#1214)."""
+    from bubbleblower.graph import split_link_coverage
+
+    gfa = tmp_path / "graph.gfa"
+    gfa.write_text(_GFA, encoding="utf-8")
+    graph, ids = load_gfa(gfa)
+    expected = split_link_coverage(graph.cdbg, graph.node_coverage, {})
+    for link in graph.cdbg.links:
+        assert graph.link_coverage[link.link_id] == pytest.approx(expected[link.link_id])
+    s_u, e_u = ids["S"], ids["E"]
+    e_link = next(l for l in graph.cdbg.links if l.source == s_u and l.target == e_u)
+    assert graph.link_coverage[e_link.link_id] < 2.0
+    assert "split" in graph.coverage_source
