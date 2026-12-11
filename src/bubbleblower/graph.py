@@ -149,32 +149,53 @@ def from_cdbg(
     return graph
 
 
+_FLIP_STRAND = {"+": "-", "-": "+"}
+
+
 def split_link_coverage(
     cdbg: Cdbg, node_coverage: dict[str, float], link_coverage: dict[str, float]
 ) -> dict[str, float]:
-    """Fill coverage for links that have none, by the ``split`` rule.
+    """Fill coverage for links that have none, by the twin-symmetric ``split`` rule.
 
     MEGAHIT builds from MetaMetro carry node coverage but no link coverage. A
-    link from source end ``(u, s)`` to target ``v`` gets
-    ``cov(u) * cov(v) / sum(cov(w) for every target w of (u, s))``, so the
-    links leaving one source end sum to the source's coverage. Targets with
-    zero total coverage share the source evenly. Links that already have a
-    coverage keep it. The source strand is the first orientation character;
-    a link without orientation leaves the ``+`` end.
+    link from source end ``(u, s)`` to target end ``(v, t)`` gets
+    ``cov(u) * cov(v) / max(sum_out(u, s), sum_in(v, t))``, where
+    ``sum_out(u, s)`` sums ``cov(w)`` over every link leaving ``(u, s)`` and
+    ``sum_in(v, t)`` sums ``cov(w)`` over every link entering ``(v, t)``.
+    Because swapping ``(u, s) -> (v, t)`` for its reverse-complement twin
+    ``(v, flip(t)) -> (u, flip(s))`` exchanges ``sum_out`` and ``sum_in``,
+    twin links receive the exact same value. A link whose denominator is zero
+    gets ``0.0``. Links that already have a coverage keep it; a missing link
+    whose twin already has a coverage inherits its twin's value. A link
+    without orientation is treated as ``++``.
     """
     filled = dict(link_coverage)
-    ends: dict[tuple[str, str], list] = {}
+    out_sum: dict[tuple[str, str], float] = {}
+    in_sum: dict[tuple[str, str], float] = {}
+    by_key: dict[tuple[str, str, str], list[str]] = {}
     for link in cdbg.links:
-        ends.setdefault((link.source, (link.orientation or "+")[0]), []).append(link)
-    for (source, _strand), links in ends.items():
-        if all(link.link_id in filled for link in links):
+        ori = link.orientation or "++"
+        src_end = (link.source, ori[0])
+        tgt_end = (link.target, ori[1])
+        out_sum[src_end] = out_sum.get(src_end, 0.0) + node_coverage[link.target]
+        in_sum[tgt_end] = in_sum.get(tgt_end, 0.0) + node_coverage[link.source]
+        by_key.setdefault((link.source, link.target, ori), []).append(link.link_id)
+    for link in cdbg.links:
+        if link.link_id in filled:
             continue
-        weights = [node_coverage[link.target] for link in links]
-        total = sum(weights)
-        for link, weight in zip(links, weights):
-            if link.link_id not in filled:
-                share = weight / total if total > 0 else 1.0 / len(links)
-                filled[link.link_id] = node_coverage[source] * share
+        ori = link.orientation or "++"
+        twin_ori = _FLIP_STRAND[ori[1]] + _FLIP_STRAND[ori[0]]
+        twin_ids = by_key.get((link.target, link.source, twin_ori), ())
+        twin_val = next((filled[tid] for tid in twin_ids if tid in filled), None)
+        if twin_val is not None:
+            filled[link.link_id] = twin_val
+            continue
+        denom = max(out_sum[(link.source, ori[0])], in_sum[(link.target, ori[1])])
+        filled[link.link_id] = (
+            (node_coverage[link.source] * node_coverage[link.target]) / denom
+            if denom > 0
+            else 0.0
+        )
     return filled
 
 
