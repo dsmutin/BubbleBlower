@@ -21,7 +21,7 @@ def _three_branch():
     """Three equal-colour branches that share one source and one sink."""
     return records_to_tocumg(
         graph_id="three_branch",
-        colors=[{"color_id": "0", "namespace": "taxon", "value": "taxon_1"}],
+        colors=[{"color_id": "0", "namespace": "sample", "value": "taxon_1"}],
         nodes=[
             {"id": "S", "sequence": "ACGTACGT", "colors": [0], "coverage": 150.0},
             {"id": "A", "sequence": "AAAAAAAA", "colors": [0], "coverage": 50.0},
@@ -168,8 +168,8 @@ def test_adjacent_same_colour_nodes_merge() -> None:
     graph = records_to_tocumg(
         graph_id="linear",
         colors=[
-            {"color_id": "0", "namespace": "taxon", "value": "taxon_1"},
-            {"color_id": "1", "namespace": "taxon", "value": "taxon_2"},
+            {"color_id": "0", "namespace": "sample", "value": "taxon_1"},
+            {"color_id": "1", "namespace": "sample", "value": "taxon_2"},
         ],
         nodes=[
             {"id": "A", "sequence": "ACGTACGT", "colors": [0], "coverage": 10.0},

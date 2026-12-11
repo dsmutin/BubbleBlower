@@ -173,7 +173,7 @@ def generate_bubble_benchmark(
             }
         )
     colors = [
-        {"color_id": str(index), "namespace": "taxon", "value": f"strain_{chr(ord('A') + index)}"}
+        {"color_id": str(index), "namespace": "sample", "value": f"strain_{chr(ord('A') + index)}"}
         for index in range(n_strains)
     ]
     graph = build_graph(graph_id=f"benchmark-{seed}", nodes=nodes, links=links, colors=colors)

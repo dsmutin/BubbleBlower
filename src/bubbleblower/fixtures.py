@@ -10,9 +10,9 @@ except ImportError:
     from bubbleblower.graph import records_to_tocumg as build_graph
 
 TAXA = [
-    {"color_id": "0", "namespace": "taxon", "value": "taxon_1"},
-    {"color_id": "1", "namespace": "taxon", "value": "taxon_2"},
-    {"color_id": "2", "namespace": "taxon", "value": "taxon_3"},
+    {"color_id": "0", "namespace": "sample", "value": "taxon_1"},
+    {"color_id": "1", "namespace": "sample", "value": "taxon_2"},
+    {"color_id": "2", "namespace": "sample", "value": "taxon_3"},
 ]
 
 

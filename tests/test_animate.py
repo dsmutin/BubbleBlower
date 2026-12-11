@@ -25,7 +25,7 @@ def test_greedy_records_a_frame_after_each_accepted_edit() -> None:
 
 def test_colour_partition_splits_the_strain_bubble(tmp_path: Path) -> None:
     """Different taxon colours on the two branches split the shared source."""
-    frames, edits = colour_partition_states(strain_bubble(), namespace="taxon")
+    frames, edits = colour_partition_states(strain_bubble(), namespace="sample")
     assert edits
     assert edits[0].edit_type == "split"
     assert len(frames) == len(edits) + 1
@@ -34,7 +34,7 @@ def test_colour_partition_splits_the_strain_bubble(tmp_path: Path) -> None:
     for node_id in layouts[0]:
         if node_id in layouts[1] and node_id not in moved and node_id not in _neighbours(frames[1], moved):
             assert layouts[1][node_id] == layouts[0][node_id]
-    gif = animate_states(frames, edits, tmp_path / "strain.gif", namespace="taxon", seconds=5.0)
+    gif = animate_states(frames, edits, tmp_path / "strain.gif", namespace="sample", seconds=5.0)
     assert gif.is_file()
     assert gif.stat().st_size > 0
 
@@ -122,7 +122,7 @@ def test_edge_labels_colour_edges_without_a_colour_layer(tmp_path: Path, monkeyp
     """Gold labels from outside the graph colour the edges and are not written onto it (#1210)."""
     import bubbleblower.animate as animate
 
-    frames, edits = colour_partition_states(strain_bubble(), namespace="taxon")
+    frames, edits = colour_partition_states(strain_bubble(), namespace="sample")
     colours_before = [list(frame.cdbg.colors or []) for frame in frames]
     links = [link.link_id for link in frames[0].cdbg.links]
     labels = {links[0]: ("primary",), links[1]: ("primary", "service")}
@@ -145,7 +145,7 @@ def test_edge_labels_colour_edges_without_a_colour_layer(tmp_path: Path, monkeyp
 
 
 def test_edge_labels_write_a_gif(tmp_path: Path) -> None:
-    frames, edits = colour_partition_states(strain_bubble(), namespace="taxon")
+    frames, edits = colour_partition_states(strain_bubble(), namespace="sample")
     labels = {link.link_id: ("primary",) for link in frames[0].cdbg.links}
     gif = animate_states(frames, edits, tmp_path / "gold.gif", namespace="not_a_layer", edge_labels=labels, seconds=1.0)
     assert gif.is_file() and gif.stat().st_size > 0

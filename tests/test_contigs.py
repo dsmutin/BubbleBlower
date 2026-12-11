@@ -13,7 +13,7 @@ pytestmark = pytest.mark.mandatory
 def _graph(links: list[dict]) -> object:
     return records_to_tocumg(
         graph_id="walk",
-        colors=[{"color_id": "0", "namespace": "taxon", "value": "taxon_1"}],
+        colors=[{"color_id": "0", "namespace": "sample", "value": "taxon_1"}],
         nodes=[
             {"id": "A", "sequence": "AAAA", "colors": [0], "coverage": 10.0},
             {"id": "B", "sequence": "CCCC", "colors": [0], "coverage": 10.0},

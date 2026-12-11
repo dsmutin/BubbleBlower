@@ -106,8 +106,8 @@ def test_rare_strain_needs_more_than_coverage() -> None:
     graph = records_to_tocumg(
         graph_id="rare",
         colors=[
-            {"color_id": "0", "namespace": "taxon", "value": "dominant"},
-            {"color_id": "1", "namespace": "taxon", "value": "rare"},
+            {"color_id": "0", "namespace": "sample", "value": "dominant"},
+            {"color_id": "1", "namespace": "sample", "value": "rare"},
         ],
         nodes=[
             {"id": "S", "sequence": "ACGTACGT", "colors": [0, 1], "coverage": 105.0},
@@ -138,8 +138,8 @@ def test_equal_coverage_is_uncertain_without_linkage() -> None:
     graph = records_to_tocumg(
         graph_id="equal",
         colors=[
-            {"color_id": "0", "namespace": "taxon", "value": "taxon_1"},
-            {"color_id": "1", "namespace": "taxon", "value": "taxon_2"},
+            {"color_id": "0", "namespace": "sample", "value": "taxon_1"},
+            {"color_id": "1", "namespace": "sample", "value": "taxon_2"},
         ],
         nodes=[
             {"id": "S", "sequence": "ACGTACGT", "colors": [0, 1], "coverage": 102.0},
@@ -167,8 +167,8 @@ def test_misleading_coverage_uses_kmer_evidence() -> None:
     graph = records_to_tocumg(
         graph_id="misleading",
         colors=[
-            {"color_id": "0", "namespace": "taxon", "value": "taxon_1"},
-            {"color_id": "1", "namespace": "taxon", "value": "taxon_2"},
+            {"color_id": "0", "namespace": "sample", "value": "taxon_1"},
+            {"color_id": "1", "namespace": "sample", "value": "taxon_2"},
         ],
         nodes=[
             {"id": "S", "sequence": "ACGTACGT", "colors": [0], "coverage": 18.0},
@@ -206,3 +206,13 @@ def test_greedy_improves_score_and_pops_error() -> None:
 def test_nested_bubbles_are_both_found() -> None:
     bubbles = detect_bubbles(nested_bubbles())
     assert len(bubbles) >= 2
+def test_synthetic_fixtures_and_generator_use_sample_not_taxon() -> None:
+    """#1192: synthetic fixtures and demo generator emit namespace=sample, never gold taxon."""
+    from bubbleblower.fixtures import strain_bubble
+    from bubbleblower.generate import generate_bubble_benchmark
+
+    bench_graph, _truth = generate_bubble_benchmark(n_bubbles=4, n_error_bubbles=2, seed=0)
+    for graph in (strain_bubble(), bench_graph):
+        namespaces = {row["namespace"] for row in graph.cdbg.colors}
+        assert namespaces == {"sample"}
+        assert "taxon" not in namespaces

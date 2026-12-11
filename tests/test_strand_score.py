@@ -13,8 +13,8 @@ from bubbleblower.search import _bubble_key, _classify_map
 pytestmark = pytest.mark.mandatory
 
 COLORS = [
-    {"color_id": "0", "namespace": "taxon", "value": "t0"},
-    {"color_id": "1", "namespace": "taxon", "value": "t1"},
+    {"color_id": "0", "namespace": "sample", "value": "t0"},
+    {"color_id": "1", "namespace": "sample", "value": "t1"},
 ]
 
 
