@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Examples live in MetaMetro
 
-Example graphs, reads, colourings, and ground truth live in **MetaMetro 0.24.0** (`f268a53a8d0192c478ffda089ffbc17f99ed6a65`, https://github.com/dsmutin/metaMetro). They do not live in this repository.
+Example graphs, reads, colourings, and ground truth live in **MetaMetro 0.25.20** (`d880e87a9e9433fab35969da0bba9b47689d4637`, https://github.com/dsmutin/metaMetro). They do not live in this repository.
 
 Build them from that checkout. A fresh checkout has an empty `data/bench`; `benchbuild` fills it:
 
