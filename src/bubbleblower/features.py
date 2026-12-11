@@ -128,11 +128,12 @@ def extract_features(
     sets = [set(branch.colours) for branch in branches]
     intersection = set.intersection(*sets) if sets else set()
     union = set.union(*sets) if sets else set()
-    outdeg: dict[str, int] = {}
-    indeg: dict[str, int] = {}
+    outdeg: dict[tuple[str, str], int] = {}
+    indeg: dict[tuple[str, str], int] = {}
     for link in graph.cdbg.links:
-        outdeg[link.source] = outdeg.get(link.source, 0) + 1
-        indeg[link.target] = indeg.get(link.target, 0) + 1
+        ori = link.orientation or "++"
+        outdeg[(link.source, ori[0])] = outdeg.get((link.source, ori[0]), 0) + 1
+        indeg[(link.target, ori[1])] = indeg.get((link.target, ori[1]), 0) + 1
     equal = len({branch.colours for branch in branches}) == 1
     disjoint = len(branches) >= 2 and set.intersection(*sets) == set() and all(sets)
     source_colours = set(graph.unitig(bubble.source).color_ids)
@@ -141,8 +142,8 @@ def extract_features(
         bubble_id=bubble.bubble_id,
         branches=branches,
         coverage_ratio=ratio,
-        source_degree=outdeg.get(bubble.source, 0),
-        sink_degree=indeg.get(bubble.sink, 0),
+        source_degree=outdeg.get((bubble.source, bubble.source_strand), 0),
+        sink_degree=indeg.get((bubble.sink, bubble.sink_strand), 0),
         n_branches=len(branches),
         colour_intersection=tuple(sorted(intersection)),
         colour_union=tuple(sorted(union)),

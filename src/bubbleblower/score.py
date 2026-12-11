@@ -73,17 +73,25 @@ def coverage_score(values: list[float], k_max: int = 3) -> float:
     return -min(_bic(values, k) for k in range(1, k_limit + 1))
 
 
-def _incident(graph: AssemblyGraph) -> tuple[dict[str, list], dict[str, list]]:
-    outgoing: dict[str, list] = {unitig.unitig_id: [] for unitig in graph.cdbg.unitigs}
-    incoming: dict[str, list] = {unitig.unitig_id: [] for unitig in graph.cdbg.unitigs}
+OrientedEnd = tuple[str, str]
+
+
+def _incident(graph: AssemblyGraph) -> tuple[dict[OrientedEnd, list], dict[OrientedEnd, list]]:
+    outgoing: dict[OrientedEnd, list] = {}
+    incoming: dict[OrientedEnd, list] = {}
+    for unitig in graph.cdbg.unitigs:
+        for strand in ("+", "-"):
+            outgoing[(unitig.unitig_id, strand)] = []
+            incoming[(unitig.unitig_id, strand)] = []
     for link in graph.cdbg.links:
-        outgoing[link.source].append(link)
-        incoming[link.target].append(link)
+        ori = link.orientation or "++"
+        outgoing[(link.source, ori[0])].append(link)
+        incoming[(link.target, ori[1])].append(link)
     return outgoing, incoming
 
 
 def residual_likelihood(graph: AssemblyGraph) -> float:
-    """Score leftover flow after comparing a unitig to its incident links.
+    """Score leftover flow after comparing each oriented unitig end to its incident links.
 
     A leftover no larger than ``_ERROR_FRACTION`` of the unitig is treated as
     sequencing error (small bonus). A larger leftover is unexplained biological
@@ -92,23 +100,24 @@ def residual_likelihood(graph: AssemblyGraph) -> float:
     outgoing, incoming = _incident(graph)
     score = 0.0
     for unitig_id, coverage in graph.node_coverage.items():
-        for links in (outgoing[unitig_id], incoming[unitig_id]):
-            if not links:
-                continue
-            observed = sum(graph.link_coverage[link.link_id] for link in links)
-            residual = abs(coverage - observed)
-            budget = _ERROR_FRACTION * coverage + 1.0
-            if residual <= 1e-9:
-                score += 0.25
-            elif residual <= budget:
-                score += 1.0
-            else:
-                score -= residual
+        for strand in ("+", "-"):
+            for links in (outgoing[(unitig_id, strand)], incoming[(unitig_id, strand)]):
+                if not links:
+                    continue
+                observed = sum(graph.link_coverage[link.link_id] for link in links)
+                residual = abs(coverage - observed)
+                budget = _ERROR_FRACTION * coverage + 1.0
+                if residual <= 1e-9:
+                    score += 0.25
+                elif residual <= budget:
+                    score += 1.0
+                else:
+                    score -= residual
     return score
 
 
 def colour_consistency(graph: AssemblyGraph) -> float:
-    """Penalise colours that sit on a unitig but on no incident link.
+    """Penalise colours that sit on a unitig but on no incident link of an oriented end.
 
     Popping the only branch of a taxon leaves that taxon's colour stranded on
     the source and sink. An error branch shares the parent colour, so popping
@@ -121,15 +130,16 @@ def colour_consistency(graph: AssemblyGraph) -> float:
         if not node_colours:
             continue
         coverage = graph.node_coverage[unitig.unitig_id]
-        for links in (outgoing[unitig.unitig_id], incoming[unitig.unitig_id]):
-            if not links:
-                continue
-            link_colours: set[int] = set()
-            for link in links:
-                link_colours.update(link.color_ids)
-            missing = node_colours - link_colours
-            if missing:
-                penalty += coverage * len(missing)
+        for strand in ("+", "-"):
+            for links in (outgoing[(unitig.unitig_id, strand)], incoming[(unitig.unitig_id, strand)]):
+                if not links:
+                    continue
+                link_colours: set[int] = set()
+                for link in links:
+                    link_colours.update(link.color_ids)
+                missing = node_colours - link_colours
+                if missing:
+                    penalty += coverage * len(missing)
     return -penalty
 
 

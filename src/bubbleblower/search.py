@@ -101,9 +101,16 @@ def _pop_adjust(edit: Edit, posterior: Posterior | None) -> float:
     return _POSTERIOR_WEIGHT * (posterior.p_error - posterior.p_strain)
 
 
-def _classify_map(graph: AssemblyGraph, bubbles: list[Bubble], mode: str) -> dict[tuple[str, str], Posterior]:
+BubbleKey = tuple[str, str, str, str]
+
+
+def _bubble_key(bubble: Bubble) -> BubbleKey:
+    return (bubble.source, bubble.source_strand, bubble.sink, bubble.sink_strand)
+
+
+def _classify_map(graph: AssemblyGraph, bubbles: list[Bubble], mode: str) -> dict[BubbleKey, Posterior]:
     return {
-        (bubble.source, bubble.sink): classify_bubble(extract_features(graph, bubble), mode=mode)
+        _bubble_key(bubble): classify_bubble(extract_features(graph, bubble), mode=mode)
         for bubble in bubbles
     }
 
@@ -154,7 +161,7 @@ def greedy_search(
         posteriors = _classify_map(current, bubbles, mode)
         if iteration == 0:
             result.bubbles = bubbles
-            result.posteriors = [posteriors[(bubble.source, bubble.sink)] for bubble in bubbles]
+            result.posteriors = [posteriors[_bubble_key(bubble)] for bubble in bubbles]
         if not bubbles:
             break
         base = result.scores[-1]
@@ -163,7 +170,7 @@ def greedy_search(
         best_score: Score | None = None
         best_delta = min_score_gain
         for bubble in bubbles:
-            posterior = posteriors.get((bubble.source, bubble.sink))
+            posterior = posteriors.get(_bubble_key(bubble))
             for candidate, edit in propose_edits(current, bubble):
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
@@ -235,7 +242,7 @@ def beam_search(
             pool.append((base.total, state_id, parent_id, state, edits, scores, None))
             posteriors = _classify_map(state, detect_bubbles(state), mode)
             for bubble in detect_bubbles(state):
-                posterior = posteriors.get((bubble.source, bubble.sink))
+                posterior = posteriors.get(_bubble_key(bubble))
                 for candidate, edit in propose_edits(state, bubble):
                     if len(candidate.cdbg.unitigs) > max_instances:
                         continue
@@ -306,7 +313,7 @@ def mcmc_search(
         for bubble in bubbles:
             for item in propose_edits(current, bubble):
                 if len(item[0].cdbg.unitigs) <= max_instances:
-                    proposals.append((item[0], item[1], posteriors.get((bubble.source, bubble.sink))))
+                    proposals.append((item[0], item[1], posteriors.get(_bubble_key(bubble))))
         if not proposals:
             result.steps.append(
                 SearchStep(iteration, None, current_score.total, current_score.total, False, state_id, state_id)
