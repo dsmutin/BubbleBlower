@@ -14,6 +14,9 @@ from bubbleblower.graph import AssemblyGraph, adopt_cfa
 
 BENCH_ROOT_ENV = "BUBBLEBLOWER_BENCH_ROOT"
 
+# Gold ground-truth namespaces. They are scored, never loaded as input colours.
+GOLD_NAMESPACES = ("taxon",)
+
 
 def _bench_root(root: Path | str | None) -> Path | None:
     """``root``, else ``$BUBBLEBLOWER_BENCH_ROOT``, else ``None`` (MetaMetro repository)."""
@@ -117,12 +120,23 @@ def load_bench_graph(
     ``namespaces`` keeps those colour layers from the MetaMetro ToCUMG. ``None``
     keeps every layer; an empty tuple drops every layer (a colourless baseline).
     A requested namespace that the build does not have raises ``ContractError``.
-    ``taxon`` is gold ground truth since MetaMetro 0.20.0; read it with
+    ``taxon`` is gold ground truth since MetaMetro 0.20.0; requesting it raises
+    ``ContractError`` even when the build still has that layer. Read it with
     ``metametro.bench.load_bench_gold``. ``root`` is passed to :func:`ensure_bench`.
     """
     from metametro.contracts.colour_filter import filter_colours
+    from metametro.errors import ContractError
     from metametro.formats.cdbg.io import load_cdbg
     from metametro.formats.cfa.io import load_cfa
+
+    gold = [namespace for namespace in namespaces or () if namespace in GOLD_NAMESPACES]
+    if gold:
+        raise ContractError(
+            [
+                f"namespace {', '.join(gold)} is gold ground truth, not an input colouring; "
+                "read it with metametro.bench.load_bench_gold"
+            ]
+        )
 
     root = ensure_bench(name, root=root)
     cfa = load_cfa(root / "cfa")
@@ -134,11 +148,8 @@ def load_bench_graph(
         present = {row["namespace"] for row in cfa.colors}
         missing = [name for name in namespaces if name not in present]
         if missing:
-            from metametro.errors import ContractError
-
-            hint = "; taxon is gold ground truth, read it with load_bench_gold" if "taxon" in missing else ""
             raise ContractError(
-                [f"bench {name} has no colour namespace {', '.join(missing)} (has {', '.join(sorted(present))}){hint}"]
+                [f"bench {name} has no colour namespace {', '.join(missing)} (has {', '.join(sorted(present))})"]
             )
         cfa = filter_colours(cfa, namespaces=namespaces)
         cdbg = filter_colours(cdbg, namespaces=namespaces)

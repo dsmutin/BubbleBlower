@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run the 50-bubble benchmark. Primary quality metric is AMBER F1."""
+"""Run the 50-bubble benchmark. Primary quality metric is AMBER F1.
+
+Exit codes: 0 every gate passed; 1 a quality gate failed (``metrics.json`` is
+written); 2 a usage or contract error, such as an unknown namespace or gold
+``taxon`` (one line on stderr, no ``metrics.json``).
+"""
 
 from __future__ import annotations
 
@@ -21,23 +26,36 @@ from bubbleblower.evaluate import classification_metrics, resolution_metrics  # 
 from bubbleblower.features import extract_features  # noqa: E402
 from bubbleblower.report import write_result  # noqa: E402
 from bubbleblower.search import greedy_search  # noqa: E402
+from metametro.errors import ContractError  # noqa: E402
 
 # Primary metric. Classifier and resolver must both clear this floor.
 AMBER_F1_MIN = 0.85
+OUT_DIR = Path(__file__).resolve().parent / "data"
 
 
 def run(argv: list[str] | None = None) -> int:
     """Score the MetaMetro 50-bubble build. Primary quality metric is AMBER F1."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument(
         "--namespace",
         default="composition",
-        help="MetaMetro colouring namespace to load (default: composition); "
-        "'none' drops every colour layer. taxon is gold and is refused.",
+        metavar="NAME",
+        help="one MetaMetro colouring namespace to load (default: composition), "
+        "or 'none' to drop every colour layer. Gold 'taxon' and a namespace "
+        "missing from the build exit 2.",
     )
     args = parser.parse_args(argv)
+    out = OUT_DIR
+    # A failed run must not leave the previous run's metrics behind.
+    (out / "metrics.json").unlink(missing_ok=True)
     namespaces = () if args.namespace == "none" else (args.namespace,)
-    root, graph = load_bench_graph("bubble_strain_3_n50", namespaces=namespaces)
+    try:
+        root, graph = load_bench_graph("bubble_strain_3_n50", namespaces=namespaces)
+    except ContractError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     from metametro.tables import read_tsv
 
     _header, truth = read_tsv(root / "ground_truth" / "bubbles.tsv")
@@ -50,7 +68,6 @@ def run(argv: list[str] | None = None) -> int:
         row["source_id"] = unitig_of[row["source_id"]]
         row["sink_id"] = unitig_of[row["sink_id"]]
         row["branch_ids"] = ",".join(unitig_of[branch] for branch in row["branch_ids"].split(","))
-    out = Path(__file__).resolve().parent / "data"
     by_source = {bubble.source: bubble for bubble in detect_bubbles(graph)}
     rows = []
     table = ["bubble_id\ttype\tdecision\tp_error\tp_strain"]
@@ -75,6 +92,7 @@ def run(argv: list[str] | None = None) -> int:
         "classification": classified,
         "resolution": resolution,
     }
+    out.mkdir(parents=True, exist_ok=True)
     (out / "bubble_results.tsv").write_text("\n".join(table) + "\n", encoding="utf-8")
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(metrics, indent=2))
