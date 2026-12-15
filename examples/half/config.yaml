@@ -6,7 +6,7 @@ reads_r2: examples/half/work/close/R2.fastq
 graph: examples/half/work/close/spades_keep/assembly_graph_with_scaffolds.gfa
 baseline_contigs: examples/half/work/close/spades_pop/contigs.fasta
 references: examples/half/work/close/references.fna
-minimap2: /mnt/tank/scratch/dsmutin/partition-metagenomics/envs/vaegbin_env/bin/minimap2
+# minimap2 is taken from the MINIMAP2 environment variable or PATH.
 k: 21
 min_depth: 2
 min_align: 200
