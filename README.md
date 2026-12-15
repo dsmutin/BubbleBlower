@@ -49,7 +49,7 @@ bubbleblower --cdbg path/to/cdbg --out-dir out --search greedy
 bubbleblower -o result.json
 ```
 
-With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. Optional coverage tables `node_coverage.tsv` and `link_coverage.tsv` in the CDBG directory are read when present; coverage is not inferred when they are absent.
+With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, the CDBG directory must hold `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`) covering every unitig and link; otherwise the CLI stops with a `ValueError` naming the missing table. Coverage is never inferred.
 
 ```bash
 python examples/toy/run.py
@@ -58,6 +58,8 @@ python examples/error/run.py
 python examples/reads/run.py
 python examples/half/run.py
 ```
+
+`examples/half/run.py` is not run in CI. It needs local `half_strains` reads, graph, contigs and references under `examples/half/work/close/`, plus minimap2 from `MINIMAP2` or `PATH`; without them it lists what is missing and exits 2.
 
 `examples/benchmark/run.py --namespace <name>` picks the MetaMetro colouring namespace (default `composition`; `none` drops every colour layer). The name is written to `metrics.json`. A namespace missing from the build, and gold `taxon`, raise `ContractError`; the runner prints one line to stderr, writes no `metrics.json`, and exits 2. A failed quality gate exits 1.
 

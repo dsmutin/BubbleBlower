@@ -31,6 +31,7 @@ Check a box only after mandatory tests pass. This is the implementation contract
 - [x] `ensure_bench` and `load_bench_graph` take `root=` or `$BUBBLEBLOWER_BENCH_ROOT` for the bench directory (#1165, VERSION 0.12.0)
 - [x] Pin MetaMetro 0.20.1 (19a3edb) in environment.yml, CI, and the examples rule (#1169, VERSION 0.12.1)
 - [x] Pin MetaMetro 0.20.2 (97fd453) (#1169, VERSION 0.12.2)
+- [x] Examples read the `composition` colouring, never gold `taxon`; `load_bench_graph` raises on a missing namespace; benchmark gates AMBER F1, AUROC, and delta_score, not false_pops (#1169, VERSION 0.13.0)
 - [x] Pin MetaMetro 0.21.0 (4ed0762) (VERSION 0.13.1)
 - [x] `examples/benchmark/run.py --namespace` (#1179, VERSION 0.14.0)
 - [x] Examples rule loads `composition`, not gold `taxon` (#1182, VERSION 0.14.1)
@@ -45,7 +46,19 @@ Check a box only after mandatory tests pass. This is the implementation contract
 - [x] `tests/test_bench_input.py` is mandatory; the colourless test also checks link, internal-edge, and mapping colours (#1172 stage 1 review, VERSION 0.15.7)
 - [x] `ensure_bench` rejects a reused build without `gold_namespaces`, or a default build whose identity differs from `canonical_identity` (#1209, VERSION 0.15.8)
 - [x] `render_roxel.py` colours edges by gold road `type` from `load_bench_gold` through `animate_states(edge_labels=...)`, display only (#1210, VERSION 0.15.9)
-- [x] Examples read the `composition` colouring, never gold `taxon`; `load_bench_graph` raises on a missing namespace; benchmark gates AMBER F1, AUROC, and delta_score, not false_pops (#1169, VERSION 0.13.0)
+- [x] `split_link_coverage` gives a link and its reverse-complement twin the same share (#1213, VERSION 0.15.10)
+- [x] Score, features, and search are strand-aware (#1205, VERSION 0.16.0)
+- [x] `adopt_cfa` uses one link-coverage policy; the CLI reports missing coverage as an error (#1214, VERSION 0.16.1)
+- [x] Orientation validation, tests, and the `render_roxel` legend hardened (#1215, VERSION 0.16.2)
+- [x] Pin MetaMetro 0.25.20 (d880e87) (VERSION 0.16.3)
+- [x] `load_bench_graph` guards gold `taxon`; runners exit 2 on `ContractError` and 1 on a failed gate (#1200, VERSION 0.16.4)
+- [x] Mandatory tests for `examples/benchmark/run.py --namespace` (#1199, VERSION 0.16.5)
+- [x] Synthetic colour namespace renamed `taxon` to `sample` (#1192, VERSION 0.16.6)
+- [x] `full-tests.yml` and CONTRIBUTING.md pin MetaMetro 0.25.20 (VERSION 0.16.7)
+- [x] A non-editable install reports its version from package metadata; runtime dependencies are declared in `pyproject.toml` and the conda recipe; mandatory test `test_install.py` (#1273, VERSION 0.16.8)
+- [x] Toy README describes the actual output (`status=resolved`, `decision=strain`) (#1273, VERSION 0.16.9)
+- [x] `examples/half` has no machine paths; minimap2 comes from `MINIMAP2` or `PATH` (#1273, VERSION 0.16.10)
+- [x] todo.md, README, and wiki brought up to date with 0.16.x (#1273, VERSION 0.16.11)
 
 ## Benchmarks
 
