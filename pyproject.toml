@@ -9,6 +9,13 @@ description = "Iterative debubbling of totally coloured assembly graphs"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
+# MetaMetro is not on PyPI; environment.yml installs the pinned commit.
+dependencies = [
+    "numpy>=2.5",
+    "pyyaml>=6.0",
+    "matplotlib>=3.10",
+    "pillow>=11.3",
+]
 
 [project.scripts]
 bubbleblower = "bubbleblower.cli:main"
