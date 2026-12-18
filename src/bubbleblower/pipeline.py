@@ -29,8 +29,10 @@ def _read_coverage(path: Path) -> dict[str, float] | None:
 def load_assembly(path: str | Path, node_coverage: dict[str, float] | None = None) -> AssemblyGraph:
     """Load a MetaMetro CDBG directory.
 
-    Optional ``node_coverage.tsv`` and ``link_coverage.tsv`` in that directory
-    supply coverage. They are not inferred when absent.
+    Reads ``node_coverage.tsv`` and ``link_coverage.tsv`` from that directory
+    when present and never infers missing coverage. The ``--cdbg`` CLI path
+    requires both tables to cover every unitig and link and raises
+    ``ValueError`` when either is missing or incomplete.
     """
     root = Path(path)
     nodes = node_coverage if node_coverage is not None else _read_coverage(root / "node_coverage.tsv")
