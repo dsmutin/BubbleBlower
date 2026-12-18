@@ -1,7 +1,7 @@
 # Half-strain assembly graph
 
 Reads are the InSilicoSeq pair from `examples/half_strains` (samovar ISS).
-metaSPAdes 4.2.0 from the existing conda env `vaegbin_env` writes
+metaSPAdes 4.2.0 on `PATH` writes
 `work/metaspades`. The assembly graph is coloured by genome accession parsed
 from the read ids, then BubbleBlower resolves bubbles.
 
