@@ -70,6 +70,7 @@ def _drop_unitig(graph: AssemblyGraph, unitig_id: str) -> None:
     graph.cdbg.mapping = [row for row in graph.cdbg.mapping if row.unitig_id != unitig_id]
     graph.node_coverage.pop(unitig_id, None)
     graph.lineage.pop(unitig_id, None)
+    graph.colour_weights.pop(unitig_id, None)
 
 
 _FLIP = {"+": "-", "-": "+"}
@@ -349,12 +350,73 @@ def _collapse_parallel(graph: AssemblyGraph) -> None:
     graph.link_coverage = coverage
 
 
-def split_instance(graph: AssemblyGraph, instance_id: str, groups: list[list[str]]) -> tuple[AssemblyGraph, Edit]:
+def _resolve_split_colours(
+    original_colors: list[int],
+    n_groups: int,
+    *,
+    colour_masks: list[set[int] | list[int] | dict[int, int | bool]] | None = None,
+    colour_weights: list[dict[int, float]] | None = None,
+) -> tuple[list[list[int]], list[dict[int, float] | None]]:
+    """Partition a unitig's colours across split groups by binary mask or [0, 1] weights."""
+    if colour_masks is not None and colour_weights is not None:
+        raise ValueError("pass at most one of colour_masks or colour_weights")
+    orig_set = set(original_colors)
+    if colour_masks is not None:
+        if len(colour_masks) != n_groups:
+            raise ValueError("colour_masks length must match groups")
+        group_colors: list[list[int]] = []
+        for mask in colour_masks:
+            if isinstance(mask, dict):
+                kept: set[int] = set()
+                for cid, flag in mask.items():
+                    if cid not in orig_set:
+                        raise ValueError(f"colour {cid} not present on unitig")
+                    if flag not in (0, 1, False, True):
+                        raise ValueError(f"binary mask value for colour {cid} must be 0/1 or bool, got {flag!r}")
+                    if flag:
+                        kept.add(cid)
+            else:
+                kept = set(mask)
+                unknown = kept - orig_set
+                if unknown:
+                    raise ValueError(f"mask colours not present on unitig: {sorted(unknown)}")
+            group_colors.append([cid for cid in original_colors if cid in kept])
+        return group_colors, [None] * n_groups
+    if colour_weights is not None:
+        if len(colour_weights) != n_groups:
+            raise ValueError("colour_weights length must match groups")
+        group_colors = []
+        group_weights: list[dict[int, float] | None] = []
+        for entry in colour_weights:
+            parsed: dict[int, float] = {}
+            for cid, weight in entry.items():
+                if cid not in orig_set:
+                    raise ValueError(f"colour {cid} not present on unitig")
+                w = float(weight)
+                if not (0.0 <= w <= 1.0):
+                    raise ValueError(f"colour weight for {cid} must be in [0, 1], got {weight!r}")
+                parsed[cid] = w
+            group_colors.append([cid for cid in original_colors if parsed.get(cid, 0.0) > 0.0])
+            group_weights.append(parsed)
+        return group_colors, group_weights
+    return [list(original_colors) for _ in range(n_groups)], [None] * n_groups
+
+
+def split_instance(
+    graph: AssemblyGraph,
+    instance_id: str,
+    groups: list[list[str]],
+    *,
+    colour_masks: list[set[int] | list[int] | dict[int, int | bool]] | None = None,
+    colour_weights: list[dict[int, float]] | None = None,
+) -> tuple[AssemblyGraph, Edit]:
     """Replace one instance with one instance per link group.
 
     Each group lists link ids that move to that instance. Incident links
     left out of every group are copied onto each new instance, with coverage
-    split in proportion to the grouped link coverage.
+    split in proportion to the grouped link coverage. Optional ``colour_masks``
+    (binary 0/1 masks) or ``colour_weights`` (per-colour weights in ``[0, 1]``)
+    partition the original unitig's colours across the new instances.
     """
     if len(groups) < 2:
         raise ValueError("split needs two groups")
@@ -383,20 +445,31 @@ def split_instance(graph: AssemblyGraph, instance_id: str, groups: list[list[str
         "node_coverage": updated.node_coverage[instance_id],
         "link_coverage": {link_id: updated.link_coverage[link_id] for link_id in incident},
         "lineage": dict(updated.lineage[instance_id]),
+        "colour_weights": copy.deepcopy(updated.colour_weights.get(instance_id)),
         "created": [],
     }
+    group_colors, group_weights = _resolve_split_colours(
+        list(unitig.color_ids),
+        len(groups),
+        colour_masks=colour_masks,
+        colour_weights=colour_weights,
+    )
+    inherited_weights = copy.deepcopy(updated.colour_weights.get(instance_id))
     parent_coverage = updated.node_coverage[instance_id]
     new_ids: list[str] = []
-    for weight in weights:
-        new_ids.append(
-            _add_unitig(
-                updated,
-                sequence=unitig.sequence,
-                color_ids=list(unitig.color_ids),
-                coverage=parent_coverage * weight / weight_total,
-                parent=instance_id,
-            )
+    for weight, part_colors, part_weights in zip(weights, group_colors, group_weights):
+        new_id = _add_unitig(
+            updated,
+            sequence=unitig.sequence,
+            color_ids=part_colors,
+            coverage=parent_coverage * weight / weight_total,
+            parent=instance_id,
         )
+        if part_weights is not None:
+            updated.colour_weights[new_id] = dict(part_weights)
+        elif inherited_weights is not None and colour_masks is None:
+            updated.colour_weights[new_id] = dict(inherited_weights)
+        new_ids.append(new_id)
     snapshot["created"] = list(new_ids)
     for new_id, group in zip(new_ids, groups):
         for link_id in group:
@@ -464,6 +537,8 @@ def restore_split(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     updated.node_coverage[unitig.unitig_id] = edit.payload["node_coverage"]
     updated.link_coverage.update(edit.payload["link_coverage"])
     updated.lineage[unitig.unitig_id] = dict(edit.payload["lineage"])
+    if edit.payload.get("colour_weights") is not None:
+        updated.colour_weights[unitig.unitig_id] = copy.deepcopy(edit.payload["colour_weights"])
     updated.validate()
     return updated
 
