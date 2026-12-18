@@ -9,7 +9,13 @@ from pathlib import Path
 import pytest
 from metametro.errors import ContractError
 
-from bubbleblower.bench_input import BENCH_ROOT_ENV, ensure_bench, load_bench_graph, load_read_taxids
+from bubbleblower.bench_input import (
+    BENCH_ROOT_ENV,
+    ensure_bench,
+    load_bench_graph,
+    load_read_taxids,
+    read_taxid_colours,
+)
 
 pytestmark = pytest.mark.mandatory
 
@@ -23,7 +29,7 @@ def _load_runner():
     return mod
 
 
-def test_load_read_taxids_reads_table_and_fails_when_missing(tmp_path: Path) -> None:
+def test_load_read_taxids_and_eval_colours_without_input_leak(tmp_path: Path) -> None:
     bench_dir = ensure_bench("bubble_reads_2", root=tmp_path)
     taxids = load_read_taxids(bench_dir)
     assert len(taxids) == 40
@@ -34,8 +40,31 @@ def test_load_read_taxids_reads_table_and_fails_when_missing(tmp_path: Path) -> 
     namespaces = {str(row.get("namespace")) for row in (graph.cdbg.colors or [])}
     assert "taxon" not in namespaces
 
+    eval_colours = read_taxid_colours(graph, bench_dir)
+    assert set(eval_colours) == {u.unitig_id for u in graph.cdbg.unitigs}
+    assert any(vals for vals in eval_colours.values())
+    # Calling read_taxid_colours must not mutate input graph colours.
+    assert {str(row.get("namespace")) for row in (graph.cdbg.colors or [])} == namespaces
+
+
+def test_load_read_taxids_rejects_missing_empty_blank_and_duplicate(tmp_path: Path) -> None:
     with pytest.raises(ContractError, match="missing pre-generation read taxid table"):
         load_read_taxids(tmp_path / "no_such_bench")
+
+    empty_file = tmp_path / "empty.tsv"
+    empty_file.write_text("", encoding="utf-8")
+    with pytest.raises(ContractError, match="empty or malformed"):
+        load_read_taxids(empty_file)
+
+    blank_genome = tmp_path / "blank.tsv"
+    blank_genome.write_text("read_id\tsample_id\tgenome_id\nr1\ts1\t\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="empty read_id or genome_id"):
+        load_read_taxids(blank_genome)
+
+    dup_read = tmp_path / "dup.tsv"
+    dup_read.write_text("read_id\tsample_id\tgenome_id\nr1\ts1\tg1\nr1\ts1\tg2\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="duplicate read_id"):
+        load_read_taxids(dup_read)
 
 
 def test_benchmark_runner_require_read_taxids_fails_without_table_and_passes_with_table(
