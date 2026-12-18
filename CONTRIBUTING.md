@@ -58,6 +58,8 @@ conda env create -f environment.yml
 conda activate bubbleblower
 ```
 
+Optional tools for local `examples/half` runs (`minimap2`) and MP4 resolution videos (`ffmpeg`; GIF works without it) are pinned in `environment-optional.yml` (`conda env update -n bubbleblower -f environment-optional.yml`).
+
 ## GitHub
 
 Never `git push` unless the human explicitly asks. CI runs on GitHub after they push.
