@@ -35,6 +35,8 @@ class AssemblyGraph:
     node_coverage: dict[str, float] = field(default_factory=dict)
     link_coverage: dict[str, float] = field(default_factory=dict)
     lineage: dict[str, dict[str, str | None]] = field(default_factory=dict)
+    read_support: dict[str, float] = field(default_factory=dict)
+    colour_weights: dict[str, dict[int, float]] = field(default_factory=dict)
     coverage_source: str = "caller"
     _seq: int = 0
 
@@ -102,6 +104,12 @@ class AssemblyGraph:
             raise ValueError("link coverage keys do not match link ids")
         if set(self.lineage) != unitig_ids:
             raise ValueError("lineage keys do not match unitig ids")
+        for unitig_id, weights in self.colour_weights.items():
+            if unitig_id not in unitig_ids:
+                raise ValueError(f"colour_weights references unknown unitig {unitig_id}")
+            for color_id, weight in weights.items():
+                if not (0.0 <= float(weight) <= 1.0):
+                    raise ValueError(f"colour weight out of [0, 1] for {unitig_id} colour {color_id}: {weight}")
 
 
 def _coverage_from_name(*names: str) -> float | None:

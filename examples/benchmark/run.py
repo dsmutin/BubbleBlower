@@ -19,7 +19,7 @@ _METAMETRO = ROOT.parent / "metametro" / "src"
 if _METAMETRO.is_dir():
     sys.path.insert(0, str(_METAMETRO))
 
-from bubbleblower.bench_input import load_bench_graph  # noqa: E402
+from bubbleblower.bench_input import load_bench_graph, load_read_taxids  # noqa: E402
 from bubbleblower.classify import classify_bubble  # noqa: E402
 from bubbleblower.detect import detect_bubbles  # noqa: E402
 from bubbleblower.evaluate import classification_metrics, resolution_metrics  # noqa: E402
@@ -46,13 +46,28 @@ def run(argv: list[str] | None = None) -> int:
         "or 'none' to drop every colour layer. Gold 'taxon' and a namespace "
         "missing from the build exit 2.",
     )
+    parser.add_argument(
+        "--require-read-taxids",
+        action="store_true",
+        help="require ground_truth/read_to_genome.tsv for evaluation-only taxid accounting; exit 2 if missing.",
+    )
+    parser.add_argument(
+        "--read-taxids-from",
+        default=None,
+        metavar="PATH",
+        help="bench directory or read_to_genome.tsv path for evaluation-only read taxids (implies --require-read-taxids).",
+    )
     args = parser.parse_args(argv)
     out = OUT_DIR
     # A failed run must not leave the previous run's metrics behind.
     (out / "metrics.json").unlink(missing_ok=True)
     namespaces = () if args.namespace == "none" else (args.namespace,)
+    read_taxids: dict[str, str] | None = None
     try:
         root, graph = load_bench_graph("bubble_strain_3_n50", namespaces=namespaces)
+        if args.require_read_taxids or args.read_taxids_from is not None:
+            taxid_source = Path(args.read_taxids_from) if args.read_taxids_from is not None else root
+            read_taxids = load_read_taxids(taxid_source)
     except ContractError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -92,6 +107,12 @@ def run(argv: list[str] | None = None) -> int:
         "classification": classified,
         "resolution": resolution,
     }
+    if read_taxids is not None:
+        metrics["read_taxids"] = {
+            "n_reads": len(read_taxids),
+            "n_genomes": len(set(read_taxids.values())),
+            "genomes": sorted(set(read_taxids.values())),
+        }
     out.mkdir(parents=True, exist_ok=True)
     (out / "bubble_results.tsv").write_text("\n".join(table) + "\n", encoding="utf-8")
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")

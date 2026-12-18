@@ -34,6 +34,7 @@ class Score:
     n_bubbles: int
     n_instances: int
     colour: float = 0.0
+    read_support: float = 0.0
 
 
 def _means(values: list[float], k: int) -> list[float]:
@@ -143,11 +144,29 @@ def colour_consistency(graph: AssemblyGraph) -> float:
     return -penalty
 
 
+def read_support_score(graph: AssemblyGraph) -> float:
+    """Reward links backed by attached read evidence (``graph.read_support``).
+
+    Returns ``0.0`` when no read support is attached. Otherwise sums
+    ``log1p(support)`` over links still present in ``graph.cdbg.links`` so
+    removing a read-supported branch lowers ``S(G)``.
+    """
+    if not graph.read_support:
+        return 0.0
+    total = 0.0
+    for link in graph.cdbg.links:
+        support = graph.read_support.get(link.link_id)
+        if support is not None and support > 0.0:
+            total += math.log1p(float(support))
+    return total
+
+
 def score_graph(graph: AssemblyGraph, *, k_max: int = 3) -> Score:
-    """``S(G)``. Read support is omitted until read evidence is attached.
+    """``S(G)`` combining coverage mixture, flow residual, colour, read support, and topology.
 
     The coverage mixture is down-weighted so deleting a low-abundance strain
-    cannot improve the total. Colour and residual terms decide pops.
+    cannot improve the total. Colour, residual, and attached read-support terms
+    decide pops.
     """
     outgoing, _incoming = _incident(graph)
     n_instances = len(graph.cdbg.unitigs)
@@ -156,9 +175,10 @@ def score_graph(graph: AssemblyGraph, *, k_max: int = 3) -> Score:
     coverage = coverage_score(list(graph.node_coverage.values()), k_max=k_max)
     flow = residual_likelihood(graph)
     colour = colour_consistency(graph)
+    read_support = read_support_score(graph)
     topology = -0.05 * n_forks
     complexity = -(0.15 * n_instances + 0.02 * n_links)
-    total = 0.05 * coverage + flow + colour + topology + complexity
+    total = 0.05 * coverage + flow + colour + read_support + topology + complexity
     return Score(
         total=total,
         coverage=coverage,
@@ -169,4 +189,5 @@ def score_graph(graph: AssemblyGraph, *, k_max: int = 3) -> Score:
         n_bubbles=len(detect_bubbles(graph)),
         n_instances=n_instances,
         colour=colour,
+        read_support=read_support,
     )

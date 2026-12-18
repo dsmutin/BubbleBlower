@@ -7,15 +7,28 @@ English is required for every public function, class, module, CLI flag, data fil
 ## Architecture
 
 ```
-CLI (bubbleblower.cli)
-  → with --cdbg or --out-dir: search on the graph (bubbleblower.search)
-  → otherwise: built-in strain bubble (bubbleblower.pipeline.run_demo)
-      → JSON result {status, ok, input_path}
+Inputs (MetaMetro ToCUMG / benchbuild / GFA / FASTG / FASTQ read colours)
+  bench_input, gfa, fastg, colour_reads, fixtures, generate
+        ↓
+  AssemblyGraph (graph)
+        ↓
+  detect (simple/complex bubbles) → features → classify (Bayesian posteriors)
+        ↓
+  search (greedy / beam / MCMC via edits + score)
+  or debubblers / colour_break (kmer_divergence, colour_topology, read_colour_break; modes)
+        ↓
+  report (resolved ToCUMG + bubble_results.tsv + edit_history.tsv + state_scores.tsv)
+  + bootstrap (--bootstrap B: edit/link/contig confidence TSVs + manifest.yaml)
+  + contigs, evaluate, assembly_metrics, animate (GIF / MP4)
+
+CLI (bubbleblower.cli → bubbleblower.pipeline):
+  → with --cdbg or --out-dir: load_assembly → run_search → write_result
+  → otherwise: built-in strain bubble (run_demo) → JSON {status, ok, decision, ...}
 
 tests/          mandatory vs optional pytest
-examples/toy/   end-to-end run of the current tool
+examples/       toy, error, reads, benchmark (MetaMetro benchbuild) + half (local)
 cite/           BibTeX for integrated third-party tools
-agents/         portable rules and skills (any IDE)
+agents/         portable rules and skills (mirrored in .cursor/rules/)
 ```
 
 Edit rules only in `agents/rules/`, then copy each changed file to `.cursor/rules/` (`cp agents/rules/*.mdc .cursor/rules/`). The mandatory test `tests/test_rules_mirror.py` fails when the mirror differs.
@@ -66,7 +79,7 @@ Never `git push` unless the human explicitly asks. CI runs on GitHub after they 
 
 ## Examples
 
-Examples live in MetaMetro 0.25.20, not in this repository. Build them there (`metametro benchbuild --all`, or one bench name). A fresh MetaMetro checkout has an empty `data/bench`; that command fills it. Do not commit `data/bench/` or a local copy under `examples/*/data`. Runners in `examples/*/run.py` only load the build with `load_bench_graph`. `load_bench_graph` and `ensure_bench` read and build under MetaMetro's `data/bench` by default. Pass `root=` or set `BUBBLEBLOWER_BENCH_ROOT` to use `{root}/data/bench` instead, for example a MetaMetro worktree or a scratch directory. A build directory that is reused must have `gold_namespaces` in its `manifest.yaml`, and a default build (`colourings=None`) must match `metametro.bench.canonical_identity(name)` when MetaMetro knows one; otherwise `ensure_bench` raises `ContractError` and you rebuild it. A graph that exists only inside a test file is a test, not an example.
+Examples live in MetaMetro 0.30.8, not in this repository. Build them there (`metametro benchbuild --all`, or one bench name). A fresh MetaMetro checkout has an empty `data/bench`; that command fills it. Do not commit `data/bench/` or a local copy under `examples/*/data`. Runners in `examples/*/run.py` only load the build with `load_bench_graph`. `load_bench_graph` and `ensure_bench` read and build under MetaMetro's `data/bench` by default. Pass `root=` or set `BUBBLEBLOWER_BENCH_ROOT` to use `{root}/data/bench` instead, for example a MetaMetro worktree or a scratch directory. A build directory that is reused must have `gold_namespaces` in its `manifest.yaml`, and a default build (`colourings=None`) must match `metametro.bench.canonical_identity(name)` when MetaMetro knows one; otherwise `ensure_bench` raises `ContractError` and you rebuild it. A graph that exists only inside a test file is a test, not an example.
 
 ## Benchmarks
 

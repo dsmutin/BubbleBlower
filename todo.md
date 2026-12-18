@@ -94,3 +94,4 @@ These are absent. Do not treat the lines above as done.
 - The 50-bubble AMBER F1 run uses CFA fixture labels. It does not use the taxid assigned to each read before metagenome generation.
 - Accepted edits still allocate unitig records on the ToCUMG. They do not go through MetaMetro `EditProposal`.
 - `examples/reads/run.py` adopts the MetaMetro ToCUMG. That graph has no simple bubble.
+- [x] Pin MetaMetro 0.30.8 (1c78ec9) (VERSION 0.16.24)

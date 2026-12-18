@@ -5,7 +5,10 @@
 and its coverage is a small fraction of that branch.
 ``greedy`` is the global score search.
 ``kmer_divergence`` and ``colour_topology`` are graph-only debubblers.
-``read_colour_break`` keeps the graph and splits contigs where the read colour changes.
+
+:func:`resolve_mode` accepts only those five graph modes. Read-colour chimera
+splitting operates on contigs rather than returning an ``AssemblyGraph`` and
+lives in :func:`bubbleblower.colour_break.break_read_colour_chimeras`.
 """
 
 from __future__ import annotations

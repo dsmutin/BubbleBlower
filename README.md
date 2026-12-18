@@ -18,7 +18,7 @@ Concepts and contracts: [wiki](https://github.com/dsmutin/BubbleBlower/wiki). Ve
 1. **Load** a ToCUMG directory (`--cdbg`), or the built-in strain bubble when no graph is given. That bubble is a CFA compacted by MetaMetro.
 2. **Detect** bubbles between a shared source and sink.
 3. **Classify** each bubble. Two Bayesian posteriors exist: `coverage` (Poisson coverage, model `coverage-poisson-1`) and `multimodal` (coverage plus colour equality, long-read linkage, and k-mer support). They return probabilities. They do not edit the graph and they do not choose merge versus split.
-4. **Search** reversible edits — pop a branch, split a shared node, or merge adjacent unitigs of the same colour — and keep an edit only when the global score rises. Search is greedy, beam, or MCMC.
+4. **Search** reversible edits — pop a branch or split a shared node — and keep an edit only when the global score rises. Search is greedy, beam, or MCMC. (Same-colour unitig merging lives separately in `debubblers.compact_same_colour` via `edits.merge_adjacent`.)
 5. **Write** the resolved ToCUMG and three tables: `bubble_results.tsv`, `edit_history.tsv`, `state_scores.tsv`.
 
 Graph-only modes `kmer_divergence` and `colour_topology` are fixed thresholds on sequence and colour. They label a simple bubble as error, variation, or multi, then pop, retain, or split. They are not a trained model.
@@ -38,9 +38,9 @@ conda env create -f environment.yml
 conda activate bubbleblower
 ```
 
-`environment.yml` sets `PYTHONPATH=src` and installs MetaMetro (required at runtime, not on PyPI) from the pinned commit `d880e87` (v0.25.20). Without MetaMetro installed, a bare wheel fails on import, including `bubbleblower --version`.
+`environment.yml` sets `PYTHONPATH=src` and installs MetaMetro (required at runtime, not on PyPI) from the pinned commit `1c78ec9` (v0.30.8). Without MetaMetro installed, a bare wheel fails on import, including `bubbleblower --version`.
 
-Optional external tools live in [`environment-optional.yml`](environment-optional.yml) (`conda env update -n bubbleblower -f environment-optional.yml`): `minimap2` is needed for `examples/half` and `bubbleblower.assembly_metrics` (from `PATH` or `MINIMAP2`), and `ffmpeg` is needed for MP4 resolution videos (`animate_states` still writes GIF without it).
+Optional external tools live in [`environment-optional.yml`](environment-optional.yml) (`conda env update -n bubbleblower -f environment-optional.yml`): `minimap2` is needed for `examples/half` (from `PATH` or `MINIMAP2`) and `bubbleblower.assembly_metrics` (from `PATH` or its `minimap2` argument), and `ffmpeg` is needed for MP4 resolution videos (`animate_states` still writes GIF without it).
 
 ## Usage
 
@@ -48,10 +48,22 @@ Optional external tools live in [`environment-optional.yml`](environment-optiona
 bubbleblower --version
 bubbleblower
 bubbleblower --cdbg path/to/cdbg --out-dir out --search greedy
+bubbleblower --cdbg path/to/cdbg --out-dir out --bootstrap 20 --bootstrap-axes reads --bootstrap-seed 42
 bubbleblower -o result.json
 ```
 
-With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, the CDBG directory must hold `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`) covering every unitig and link; otherwise the CLI stops with a `ValueError` naming the missing table. Coverage is never inferred.
+With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, pass either a CDBG directory holding `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`), or a MetaMetro bench directory (or its `cdbg/` beside a sibling `../cfa/`) so coverage is adopted from the CFA. Otherwise the CLI stops with a `ValueError` naming the missing table.
+
+### Bootstrap confidence (`--bootstrap B`)
+
+Pass `--bootstrap B` to run `B` independent debubbling replicates with resampling along `--bootstrap-axes` (`seed` for `--search mcmc`, `namespaces`, `reads`, or comma-separated combinations), `--bootstrap-seed`, and `--bootstrap-workers`. Outputs land in `<out-dir>/bootstrap/`:
+
+- `edit_confidence.tsv` (`bubble_id`, `edit_type`, `target_signature`, `count`, `replicates`, `confidence`)
+- `link_confidence.tsv` (`link_key`, `count`, `replicates`, `confidence`)
+- `contig_confidence.tsv` (`contig_hash`, `length`, `count`, `replicates`, `confidence`)
+- `manifest.yaml` (replicates, axes, seeds, `colourings_used` referencing `CAM1-110`, and package versions)
+
+All keys are derived from sequences (bubble signatures, canonical junction `(k+1)`-mers, and canonical contig SHA-256 hashes), never per-run unitig or link ids.
 
 ```bash
 python examples/toy/run.py
