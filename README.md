@@ -51,7 +51,7 @@ bubbleblower --cdbg path/to/cdbg --out-dir out --search greedy
 bubbleblower -o result.json
 ```
 
-With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, the CDBG directory must hold `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`) covering every unitig and link; otherwise the CLI stops with a `ValueError` naming the missing table. Coverage is never inferred.
+With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, pass either a CDBG directory holding `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`), or a MetaMetro bench directory (or its `cdbg/` beside a sibling `../cfa/`) so coverage is adopted from the CFA. Otherwise the CLI stops with a `ValueError` naming the missing table.
 
 ```bash
 python examples/toy/run.py
