@@ -18,7 +18,7 @@ Concepts and contracts: [wiki](https://github.com/dsmutin/BubbleBlower/wiki). Ve
 1. **Load** a ToCUMG directory (`--cdbg`), or the built-in strain bubble when no graph is given. That bubble is a CFA compacted by MetaMetro.
 2. **Detect** bubbles between a shared source and sink.
 3. **Classify** each bubble. Two Bayesian posteriors exist: `coverage` (Poisson coverage, model `coverage-poisson-1`) and `multimodal` (coverage plus colour equality, long-read linkage, and k-mer support). They return probabilities. They do not edit the graph and they do not choose merge versus split.
-4. **Search** reversible edits — pop a branch, split a shared node, or merge adjacent unitigs of the same colour — and keep an edit only when the global score rises. Search is greedy, beam, or MCMC.
+4. **Search** reversible edits — pop a branch or split a shared node — and keep an edit only when the global score rises. Search is greedy, beam, or MCMC. (Same-colour unitig merging lives separately in `debubblers.compact_same_colour` via `edits.merge_adjacent`.)
 5. **Write** the resolved ToCUMG and three tables: `bubble_results.tsv`, `edit_history.tsv`, `state_scores.tsv`.
 
 Graph-only modes `kmer_divergence` and `colour_topology` are fixed thresholds on sequence and colour. They label a simple bubble as error, variation, or multi, then pop, retain, or split. They are not a trained model.
