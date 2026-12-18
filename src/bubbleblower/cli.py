@@ -6,6 +6,7 @@ import argparse
 import json
 
 from bubbleblower import __version__
+from bubbleblower.bootstrap import run_bootstrap, write_bootstrap
 from bubbleblower.fixtures import strain_bubble
 from bubbleblower.pipeline import load_assembly, run_demo
 from bubbleblower.report import write_result
@@ -55,6 +56,54 @@ def _resolve_cli(cdbg: str | None, out_dir: str | None, search: str) -> dict:
     }
 
 
+def _bootstrap_cli(
+    cdbg: str | None,
+    out_dir: str | None,
+    search: str,
+    replicates: int,
+    axes_raw: str | None,
+    seed: int,
+    workers: int,
+    fastq_paths: list[str],
+) -> dict:
+    """Run ``replicates`` bootstrap debubbling passes and optionally write ``bootstrap/``."""
+    if cdbg:
+        graph = load_assembly(cdbg)
+        _require_coverage(graph, cdbg)
+    else:
+        graph = strain_bubble()
+    normalized_search = "greedy" if search == "none" else search
+    if axes_raw:
+        axes = tuple(part.strip() for part in axes_raw.split(",") if part.strip())
+    else:
+        axes = ("seed",) if normalized_search == "mcmc" else ("reads",)
+    result = run_bootstrap(
+        graph,
+        replicates=replicates,
+        axes=axes,
+        search=normalized_search,
+        seed=seed,
+        workers=workers,
+        fastq_paths=fastq_paths,
+    )
+    bootstrap_dir = None
+    if out_dir:
+        bootstrap_dir = str(write_bootstrap(result, out_dir))
+    return {
+        "status": "bootstrapped",
+        "ok": True,
+        "input_path": cdbg,
+        "search": result.search,
+        "replicates": result.replicates,
+        "axes": list(result.axes),
+        "seed": result.base_seed,
+        "n_edit_keys": len(result.edit_rows),
+        "n_link_keys": len(result.link_rows),
+        "n_contig_keys": len(result.contig_rows),
+        "bootstrap_dir": bootstrap_dir,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse CLI arguments and resolve a graph, or classify the built-in strain bubble."""
     parser = argparse.ArgumentParser(prog="bubbleblower", description="Iterative debubbling of totally coloured assembly graphs")
@@ -68,11 +117,31 @@ def main(argv: list[str] | None = None) -> int:
         default="greedy",
         help="search applied when --cdbg or --out-dir is set (default: greedy; none is a deprecated alias for greedy)",
     )
+    parser.add_argument("--bootstrap", type=int, default=None, help="run B bootstrap replicates and write bootstrap/ tables")
+    parser.add_argument(
+        "--bootstrap-axes",
+        default=None,
+        help="comma-separated resampling axes: seed, namespaces, reads (default: seed for mcmc, reads otherwise)",
+    )
+    parser.add_argument("--bootstrap-seed", type=int, default=42, help="base random seed for bootstrap replicates")
+    parser.add_argument("--bootstrap-workers", type=int, default=1, help="worker processes for bootstrap replicates")
+    parser.add_argument("--fastq", action="append", default=[], help="FASTQ file(s) for reads-axis bootstrap resampling")
     args = parser.parse_args(argv)
     if args.version:
         print(__version__)
         return 0
-    if args.cdbg or args.out_dir:
+    if args.bootstrap is not None:
+        result = _bootstrap_cli(
+            args.cdbg,
+            args.out_dir,
+            args.search,
+            args.bootstrap,
+            args.bootstrap_axes,
+            args.bootstrap_seed,
+            args.bootstrap_workers,
+            args.fastq,
+        )
+    elif args.cdbg or args.out_dir:
         result = _resolve_cli(args.cdbg, args.out_dir, args.search)
     else:
         result = run_demo()

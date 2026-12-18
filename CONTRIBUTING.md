@@ -18,6 +18,7 @@ Inputs (MetaMetro ToCUMG / benchbuild / GFA / FASTG / FASTQ read colours)
   or debubblers / colour_break (kmer_divergence, colour_topology, read_colour_break; modes)
         ↓
   report (resolved ToCUMG + bubble_results.tsv + edit_history.tsv + state_scores.tsv)
+  + bootstrap (--bootstrap B: edit/link/contig confidence TSVs + manifest.yaml)
   + contigs, evaluate, assembly_metrics, animate (GIF / MP4)
 
 CLI (bubbleblower.cli → bubbleblower.pipeline):

@@ -48,10 +48,22 @@ Optional external tools live in [`environment-optional.yml`](environment-optiona
 bubbleblower --version
 bubbleblower
 bubbleblower --cdbg path/to/cdbg --out-dir out --search greedy
+bubbleblower --cdbg path/to/cdbg --out-dir out --bootstrap 20 --bootstrap-axes reads --bootstrap-seed 42
 bubbleblower -o result.json
 ```
 
 With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, pass either a CDBG directory holding `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`), or a MetaMetro bench directory (or its `cdbg/` beside a sibling `../cfa/`) so coverage is adopted from the CFA. Otherwise the CLI stops with a `ValueError` naming the missing table.
+
+### Bootstrap confidence (`--bootstrap B`)
+
+Pass `--bootstrap B` to run `B` independent debubbling replicates with resampling along `--bootstrap-axes` (`seed` for `--search mcmc`, `namespaces`, `reads`, or comma-separated combinations), `--bootstrap-seed`, and `--bootstrap-workers`. Outputs land in `<out-dir>/bootstrap/`:
+
+- `edit_confidence.tsv` (`bubble_id`, `edit_type`, `target_signature`, `count`, `replicates`, `confidence`)
+- `link_confidence.tsv` (`link_key`, `count`, `replicates`, `confidence`)
+- `contig_confidence.tsv` (`contig_hash`, `length`, `count`, `replicates`, `confidence`)
+- `manifest.yaml` (replicates, axes, seeds, `colourings_used` referencing `CAM1-110`, and package versions)
+
+All keys are derived from sequences (bubble signatures, canonical junction `(k+1)`-mers, and canonical contig SHA-256 hashes), never per-run unitig or link ids.
 
 ```bash
 python examples/toy/run.py
