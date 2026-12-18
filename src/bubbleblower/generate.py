@@ -9,12 +9,7 @@ import math
 import random
 from pathlib import Path
 
-from bubbleblower.graph import AssemblyGraph
-
-try:
-    from bubbleblower.graph import build_graph
-except ImportError:
-    from bubbleblower.graph import records_to_tocumg as build_graph
+from bubbleblower.graph import AssemblyGraph, records_to_tocumg
 
 
 def _poisson(rng: random.Random, lam: float) -> int:
@@ -176,7 +171,7 @@ def generate_bubble_benchmark(
         {"color_id": str(index), "namespace": "sample", "value": f"strain_{chr(ord('A') + index)}"}
         for index in range(n_strains)
     ]
-    graph = build_graph(graph_id=f"benchmark-{seed}", nodes=nodes, links=links, colors=colors)
+    graph = records_to_tocumg(graph_id=f"benchmark-{seed}", nodes=nodes, links=links, colors=colors)
     graph.coverage_source = "simulated_poisson"
     unitig_of = {
         member: unitig.unitig_id

@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-from bubbleblower.graph import AssemblyGraph
-
-try:
-    from bubbleblower.graph import build_graph
-except ImportError:
-    from bubbleblower.graph import records_to_tocumg as build_graph
+from bubbleblower.graph import AssemblyGraph, records_to_tocumg
 
 TAXA = [
     {"color_id": "0", "namespace": "sample", "value": "taxon_1"},
@@ -23,7 +18,7 @@ def _colors(names: list[str]) -> list[dict[str, str]]:
 
 def strain_bubble() -> AssemblyGraph:
     """Shared source and sink, one branch per taxon. Ground truth: retain."""
-    return build_graph(
+    return records_to_tocumg(
         graph_id="strain_bubble",
         colors=_colors(["taxon_1", "taxon_2"]),
         nodes=[
@@ -43,7 +38,7 @@ def strain_bubble() -> AssemblyGraph:
 
 def error_bubble() -> AssemblyGraph:
     """Same colour on the true branch and the error branch. Ground truth: pop."""
-    return build_graph(
+    return records_to_tocumg(
         graph_id="error_bubble",
         colors=_colors(["taxon_2"]),
         nodes=[
@@ -63,7 +58,7 @@ def error_bubble() -> AssemblyGraph:
 
 def nested_bubbles() -> AssemblyGraph:
     """One outer simple bubble and one inner bubble on a side path."""
-    return build_graph(
+    return records_to_tocumg(
         graph_id="nested_bubbles",
         colors=_colors(["taxon_1", "taxon_2"]),
         nodes=[
@@ -98,7 +93,7 @@ mock_bubble_nested = nested_bubbles
 
 def shared_duplicate_node() -> AssemblyGraph:
     """One shared sequence instance sitting on two coloured paths."""
-    return build_graph(
+    return records_to_tocumg(
         graph_id="shared_node",
         colors=_colors(["taxon_1", "taxon_2"]),
         nodes=[
