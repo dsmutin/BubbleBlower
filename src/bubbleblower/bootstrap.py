@@ -70,12 +70,12 @@ def link_junction_key(graph: AssemblyGraph, link) -> str:
     overlap = link.overlap
     if overlap is None:
         raw_k = graph.cdbg.metadata.get("k")
-        overlap = int(raw_k) - 1 if isinstance(raw_k, int) and raw_k > 1 else 0
-    if overlap >= 0 and len(src_seq) > overlap and len(tgt_seq) > overlap:
+        overlap = int(raw_k) - 1 if isinstance(raw_k, int) and raw_k > 1 else None
+    if overlap is not None and overlap > 0 and len(src_seq) > overlap and len(tgt_seq) > overlap:
         kmer = src_seq[-(overlap + 1) :] + tgt_seq[overlap : overlap + 1]
         return _canonical(kmer)
-    pair = f"{sequence_hash(src_seq)[:16]}:{sequence_hash(tgt_seq)[:16]}:{ori}"
-    rev_pair = f"{sequence_hash(_revcomp(tgt_seq))[:16]}:{sequence_hash(_revcomp(src_seq))[:16]}:{ori[::-1]}"
+    pair = f"{sequence_hash(src_seq)[:16]}:{sequence_hash(tgt_seq)[:16]}"
+    rev_pair = f"{sequence_hash(_revcomp(tgt_seq))[:16]}:{sequence_hash(_revcomp(src_seq))[:16]}"
     return min(pair, rev_pair)
 
 
