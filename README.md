@@ -38,7 +38,7 @@ conda env create -f environment.yml
 conda activate bubbleblower
 ```
 
-`environment.yml` sets `PYTHONPATH=src`.
+`environment.yml` sets `PYTHONPATH=src` and installs MetaMetro (required at runtime, not on PyPI) from the pinned commit `d880e87` (v0.25.20). Without MetaMetro installed, a bare wheel fails on import, including `bubbleblower --version`.
 
 ## Usage
 

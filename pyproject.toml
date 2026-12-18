@@ -9,7 +9,9 @@ description = "Iterative debubbling of totally coloured assembly graphs"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
-# MetaMetro is not on PyPI; environment.yml installs the pinned commit.
+# MetaMetro is a required runtime dependency, not on PyPI, and is installed from
+# its pinned commit (d880e87, v0.25.20) through environment.yml. Without it, a
+# bare wheel install fails on import (including `bubbleblower --version`).
 dependencies = [
     "numpy>=2.5",
     "pyyaml>=6.0",
