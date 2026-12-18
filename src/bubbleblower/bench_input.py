@@ -160,9 +160,10 @@ def load_bench_graph(
 def load_read_taxids(bench_dir: Path | str) -> dict[str, str]:
     """Read pre-generation read-to-genome taxids from ``ground_truth/read_to_genome.tsv``.
 
-    Raises ``ContractError`` when the table is absent, empty, or lacks the
-    ``read_id`` / ``genome_id`` columns. Returned taxids are for evaluation
-    only and must never be loaded onto ``AssemblyGraph`` as input colours.
+    Raises ``ContractError`` when the table is absent, empty, malformed, lacks
+    ``read_id`` / ``genome_id`` columns, has blank ids, or contains duplicate
+    ``read_id`` rows. Returned taxids are for evaluation only and must never be
+    loaded onto ``AssemblyGraph`` as input colours.
     """
     from metametro.errors import ContractError
     from metametro.tables import read_tsv
@@ -171,10 +172,52 @@ def load_read_taxids(bench_dir: Path | str) -> dict[str, str]:
     path = base if base.is_file() else base / "ground_truth" / "read_to_genome.tsv"
     if not path.is_file():
         raise ContractError([f"missing pre-generation read taxid table: {path}"])
-    header, rows = read_tsv(path)
+    try:
+        header, rows = read_tsv(path)
+    except ValueError as exc:
+        raise ContractError([f"empty or malformed read_to_genome.tsv at {path}: {exc}"]) from exc
     if "read_id" not in header or "genome_id" not in header:
         raise ContractError([f"read_to_genome.tsv at {path} must have read_id and genome_id columns"])
-    mapping = {row["read_id"]: row["genome_id"] for row in rows if row.get("read_id")}
+    mapping: dict[str, str] = {}
+    for index, row in enumerate(rows, start=2):
+        read_id = (row.get("read_id") or "").strip()
+        genome_id = (row.get("genome_id") or "").strip()
+        if not read_id or not genome_id:
+            raise ContractError([f"read_to_genome.tsv at {path} line {index} has empty read_id or genome_id"])
+        if read_id in mapping:
+            raise ContractError([f"duplicate read_id {read_id!r} in read_to_genome.tsv at {path}"])
+        mapping[read_id] = genome_id
     if not mapping:
         raise ContractError([f"read_to_genome.tsv at {path} has no read rows"])
     return mapping
+
+
+def read_taxid_colours(graph: AssemblyGraph, bench_dir: Path | str) -> dict[str, list[str]]:
+    """Derive evaluation-only per-unitig genome taxids from ``read_to_genome.tsv`` and ``reads/reads.fastq``.
+
+    Does not mutate ``graph`` or inject ``taxon`` colours into ``graph.cdbg.colors``.
+    Raises ``ContractError`` when ``ground_truth/read_to_genome.tsv`` or ``reads/reads.fastq`` is absent.
+    """
+    from metametro.contracts.assembly import read_fastq
+    from metametro.errors import ContractError
+
+    base = Path(bench_dir)
+    taxids = load_read_taxids(base)
+    fastq_path = base / "reads" / "reads.fastq"
+    if not fastq_path.is_file():
+        fastq_path = base / "reads.fastq"
+    if not fastq_path.is_file():
+        raise ContractError([f"missing reads FASTQ for read_taxid_colours in {base}"])
+    reads = read_fastq(fastq_path)
+    _rc = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+    unitig_taxids: dict[str, set[str]] = {u.unitig_id: set() for u in graph.cdbg.unitigs}
+    for read_id, seq in reads:
+        genome = taxids.get(read_id)
+        if genome is None:
+            continue
+        rc_seq = seq.translate(_rc)[::-1]
+        for unitig in graph.cdbg.unitigs:
+            u_seq = unitig.sequence.upper()
+            if u_seq in seq or u_seq in rc_seq or seq in u_seq or rc_seq in u_seq:
+                unitig_taxids[unitig.unitig_id].add(genome)
+    return {uid: sorted(vals) for uid, vals in unitig_taxids.items()}

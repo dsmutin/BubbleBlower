@@ -77,23 +77,60 @@ def _groups_for(bubble: Bubble, end: str) -> list[list[str]] | None:
     return groups
 
 
-def propose_edits(graph: AssemblyGraph, bubble: Bubble) -> list[tuple[AssemblyGraph, Edit]]:
-    """Pop the weakest branch, or split the source, or split the sink."""
+def _split_colour_masks(graph: AssemblyGraph, bubble: Bubble, instance_id: str) -> list[set[int]] | None:
+    """Derive per-branch binary colour masks for splitting ``instance_id`` when colours exist."""
+    inst_colors = set(graph.unitig(instance_id).color_ids)
+    if not inst_colors:
+        return None
+    masks: list[set[int]] = []
+    for branch in bubble.branches:
+        branch_colors: set[int] = set()
+        for uid in branch.path:
+            branch_colors.update(graph.unitig(uid).color_ids)
+        for lid in branch.links:
+            branch_colors.update(graph.link(lid).color_ids)
+        kept = branch_colors & inst_colors
+        if not kept:
+            return None
+        masks.append(kept)
+    if all(mask == inst_colors for mask in masks):
+        return None
+    return masks
+
+
+def propose_edits(
+    graph: AssemblyGraph,
+    bubble: Bubble,
+    *,
+    decision: LaunchDecision | None = None,
+) -> list[tuple[AssemblyGraph, Edit]]:
+    """Propose edits for ``bubble``, gated by ``decision`` when provided.
+
+    - ``decision.action == "none"``: propose no edits.
+    - ``decision.action == "merge"``: propose only ``pop``.
+    - ``decision.action == "split"``: propose only ``split`` (with branch colour masks).
+    - ``decision is None``: propose both ``pop`` and ``split``.
+    """
+    if decision is not None and decision.action == "none":
+        return []
     candidates: list[tuple[AssemblyGraph, Edit]] = []
-    popped = _candidate_pop(graph, bubble)
-    if popped is not None:
-        candidates.append(popped)
-    for end in ("source", "sink"):
-        groups = _groups_for(bubble, end)
-        if groups is None:
-            continue
-        instance_id = bubble.source if end == "source" else bubble.sink
-        try:
-            edited, edit = split_instance(graph, instance_id, groups)
-        except ValueError:
-            continue
-        edit.bubble_id = bubble.bubble_id
-        candidates.append((edited, edit))
+    if decision is None or decision.action == "merge":
+        popped = _candidate_pop(graph, bubble)
+        if popped is not None:
+            candidates.append(popped)
+    if decision is None or decision.action == "split":
+        for end in ("source", "sink"):
+            groups = _groups_for(bubble, end)
+            if groups is None:
+                continue
+            instance_id = bubble.source if end == "source" else bubble.sink
+            masks = _split_colour_masks(graph, bubble, instance_id)
+            try:
+                edited, edit = split_instance(graph, instance_id, groups, colour_masks=masks)
+            except ValueError:
+                continue
+            edit.bubble_id = bubble.bubble_id
+            candidates.append((edited, edit))
     return candidates
 
 
@@ -206,7 +243,7 @@ def greedy_search(
             key = _bubble_key(bubble)
             posterior = posteriors.get(key)
             decision = decisions.get(key)
-            for candidate, edit in propose_edits(current, bubble):
+            for candidate, edit in propose_edits(current, bubble, decision=decision):
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
                 scored = score_graph(candidate)
@@ -284,7 +321,7 @@ def beam_search(
                 key = _bubble_key(bubble)
                 posterior = posteriors.get(key)
                 decision = decisions.get(key)
-                for candidate, edit in propose_edits(state, bubble):
+                for candidate, edit in propose_edits(state, bubble, decision=decision):
                     if len(candidate.cdbg.unitigs) > max_instances:
                         continue
                     scored = score_graph(candidate)
@@ -356,7 +393,7 @@ def mcmc_search(
         proposals = []
         for bubble in bubbles:
             key = _bubble_key(bubble)
-            for item in propose_edits(current, bubble):
+            for item in propose_edits(current, bubble, decision=decisions.get(key)):
                 if len(item[0].cdbg.unitigs) <= max_instances:
                     proposals.append((item[0], item[1], posteriors.get(key), decisions.get(key)))
         if not proposals:

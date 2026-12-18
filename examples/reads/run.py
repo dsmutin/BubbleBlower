@@ -17,7 +17,7 @@ _METAMETRO = ROOT.parent / "metametro" / "src"
 if _METAMETRO.is_dir():
     sys.path.insert(0, str(_METAMETRO))
 
-from bubbleblower.bench_input import load_bench_graph  # noqa: E402
+from bubbleblower.bench_input import load_bench_graph, load_read_taxids, read_taxid_colours  # noqa: E402
 from bubbleblower.detect import detect_bubbles  # noqa: E402
 
 
@@ -27,8 +27,9 @@ def run() -> int:
 
     root, graph = load_bench_graph("bubble_reads_2", namespaces=("sample",))
     cfa = load_cfa(root / "cfa")
-    truth_lines = (root / "ground_truth" / "read_to_genome.tsv").read_text(encoding="utf-8").splitlines()
-    n_reads = sum(1 for line in truth_lines if line.strip()) - 1
+    read_taxids = load_read_taxids(root)
+    eval_unitig_taxids = read_taxid_colours(graph, root)
+    n_reads = len(read_taxids)
     bubbles = detect_bubbles(graph)
     colours = graph.cdbg.colors or []
     samples = sorted(
@@ -41,6 +42,8 @@ def run() -> int:
         "n_bubbles": len(bubbles),
         "n_colours": len(colours),
         "sample_colours": samples,
+        "eval_taxid_genomes": sorted(set(read_taxids.values())),
+        "n_unitigs_with_eval_taxid": sum(1 for vals in eval_unitig_taxids.values() if vals),
         "coverage_source": graph.coverage_source,
         "graph_source": "metametro.benchbuild bubble_reads_2",
     }
