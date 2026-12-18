@@ -35,6 +35,7 @@ class AssemblyGraph:
     node_coverage: dict[str, float] = field(default_factory=dict)
     link_coverage: dict[str, float] = field(default_factory=dict)
     lineage: dict[str, dict[str, str | None]] = field(default_factory=dict)
+    read_support: dict[str, float] = field(default_factory=dict)
     coverage_source: str = "caller"
     _seq: int = 0
 
