@@ -12,7 +12,7 @@ import random
 import time
 from dataclasses import dataclass, field, replace
 
-from bubbleblower.classify import Posterior, classify_bubble
+from bubbleblower.classify import LaunchDecision, Posterior, choose_launch_action, classify_bubble
 from bubbleblower.detect import Bubble, detect_bubbles
 from bubbleblower.edits import Edit, pop_branch, split_instance
 from bubbleblower.features import extract_features
@@ -21,6 +21,7 @@ from bubbleblower.score import Score, score_graph
 
 # Soft weight: classifier informs the optimiser, it does not pop.
 _POSTERIOR_WEIGHT = 6.0
+_SPLIT_WEIGHT = 2.0
 
 
 @dataclass
@@ -46,6 +47,7 @@ class SearchResult:
     scores: list[Score] = field(default_factory=list)
     bubbles: list[Bubble] = field(default_factory=list)
     posteriors: list[Posterior] = field(default_factory=list)
+    launch_decisions: list[LaunchDecision] = field(default_factory=list)
 
 
 def _branch_coverage(graph: AssemblyGraph, bubble: Bubble, index: int) -> float:
@@ -101,6 +103,19 @@ def _pop_adjust(edit: Edit, posterior: Posterior | None) -> float:
     return _POSTERIOR_WEIGHT * (posterior.p_error - posterior.p_strain)
 
 
+def _edit_adjust(edit: Edit, posterior: Posterior | None, decision: LaunchDecision | None = None) -> float:
+    """Combine posterior pop adjustment with launch-criterion guidance for merge/split/none."""
+    adjust = _pop_adjust(edit, posterior)
+    if decision is None:
+        return adjust
+    if edit.edit_type == "split":
+        if decision.action == "split":
+            adjust += _SPLIT_WEIGHT * decision.posterior.p_strain
+        elif decision.action == "merge":
+            adjust -= 1.0 * decision.posterior.p_error
+    return adjust
+
+
 BubbleKey = tuple[str, str, str, str]
 
 
@@ -111,6 +126,22 @@ def _bubble_key(bubble: Bubble) -> BubbleKey:
 def _classify_map(graph: AssemblyGraph, bubbles: list[Bubble], mode: str) -> dict[BubbleKey, Posterior]:
     return {
         _bubble_key(bubble): classify_bubble(extract_features(graph, bubble), mode=mode)
+        for bubble in bubbles
+    }
+
+
+def _launch_map(
+    graph: AssemblyGraph,
+    bubbles: list[Bubble],
+    posteriors: dict[BubbleKey, Posterior],
+    mode: str,
+) -> dict[BubbleKey, LaunchDecision]:
+    return {
+        _bubble_key(bubble): choose_launch_action(
+            extract_features(graph, bubble),
+            mode=mode,
+            posterior=posteriors.get(_bubble_key(bubble)),
+        )
         for bubble in bubbles
     }
 
@@ -159,9 +190,11 @@ def greedy_search(
             break
         bubbles = detect_bubbles(current)
         posteriors = _classify_map(current, bubbles, mode)
+        decisions = _launch_map(current, bubbles, posteriors, mode)
         if iteration == 0:
             result.bubbles = bubbles
             result.posteriors = [posteriors[_bubble_key(bubble)] for bubble in bubbles]
+            result.launch_decisions = [decisions[_bubble_key(bubble)] for bubble in bubbles]
         if not bubbles:
             break
         base = result.scores[-1]
@@ -170,7 +203,9 @@ def greedy_search(
         best_score: Score | None = None
         best_delta = min_score_gain
         for bubble in bubbles:
-            posterior = posteriors.get(_bubble_key(bubble))
+            key = _bubble_key(bubble)
+            posterior = posteriors.get(key)
+            decision = decisions.get(key)
             for candidate, edit in propose_edits(current, bubble):
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
@@ -178,7 +213,7 @@ def greedy_search(
                 raw = scored.total - base.total
                 if raw <= min_score_gain:
                     continue
-                delta = raw + _pop_adjust(edit, posterior)
+                delta = raw + _edit_adjust(edit, posterior, decision)
                 if delta > best_delta:
                     best_delta = delta
                     best_graph = candidate
@@ -231,8 +266,10 @@ def beam_search(
     ]
     result = SearchResult(graph=start, scores=[start_score])
     bubbles = detect_bubbles(start)
+    start_posteriors = _classify_map(start, bubbles, mode)
     result.bubbles = bubbles
-    result.posteriors = list(_classify_map(start, bubbles, mode).values())
+    result.posteriors = list(start_posteriors.values())
+    result.launch_decisions = list(_launch_map(start, bubbles, start_posteriors, mode).values())
     for iteration in range(max_iterations):
         if _deadline(max_runtime_s, started):
             break
@@ -240,9 +277,13 @@ def beam_search(
         for state_id, parent_id, state, edits, scores in beam:
             base = scores[-1]
             pool.append((base.total, state_id, parent_id, state, edits, scores, None))
-            posteriors = _classify_map(state, detect_bubbles(state), mode)
-            for bubble in detect_bubbles(state):
-                posterior = posteriors.get(_bubble_key(bubble))
+            state_bubbles = detect_bubbles(state)
+            posteriors = _classify_map(state, state_bubbles, mode)
+            decisions = _launch_map(state, state_bubbles, posteriors, mode)
+            for bubble in state_bubbles:
+                key = _bubble_key(bubble)
+                posterior = posteriors.get(key)
+                decision = decisions.get(key)
                 for candidate, edit in propose_edits(state, bubble):
                     if len(candidate.cdbg.unitigs) > max_instances:
                         continue
@@ -250,11 +291,11 @@ def beam_search(
                     raw = scored.total - base.total
                     if raw <= min_score_gain:
                         continue
-                    delta = raw + _pop_adjust(edit, posterior)
+                    adjust = _edit_adjust(edit, posterior, decision)
                     child = next_state
                     next_state += 1
                     pool.append(
-                        (scored.total + _pop_adjust(edit, posterior), child, state_id, candidate, [*edits, edit], [*scores, scored], edit)
+                        (scored.total + adjust, child, state_id, candidate, [*edits, edit], [*scores, scored], edit)
                     )
         pool.sort(key=lambda item: item[0], reverse=True)
         chosen = pool[:beam_width]
@@ -298,7 +339,9 @@ def mcmc_search(
     current_score = score_graph(current)
     result = SearchResult(graph=current.copy(), scores=[current_score])
     result.bubbles = detect_bubbles(current)
-    result.posteriors = list(_classify_map(current, result.bubbles, mode).values())
+    start_posteriors = _classify_map(current, result.bubbles, mode)
+    result.posteriors = list(start_posteriors.values())
+    result.launch_decisions = list(_launch_map(current, result.bubbles, start_posteriors, mode).values())
     best = current.copy()
     best_score = current_score.total
     best_edits: list[Edit] = []
@@ -309,20 +352,22 @@ def mcmc_search(
             break
         bubbles = detect_bubbles(current)
         posteriors = _classify_map(current, bubbles, mode)
+        decisions = _launch_map(current, bubbles, posteriors, mode)
         proposals = []
         for bubble in bubbles:
+            key = _bubble_key(bubble)
             for item in propose_edits(current, bubble):
                 if len(item[0].cdbg.unitigs) <= max_instances:
-                    proposals.append((item[0], item[1], posteriors.get(_bubble_key(bubble))))
+                    proposals.append((item[0], item[1], posteriors.get(key), decisions.get(key)))
         if not proposals:
             result.steps.append(
                 SearchStep(iteration, None, current_score.total, current_score.total, False, state_id, state_id)
             )
             break
-        candidate, edit, posterior = proposals[rng.randrange(len(proposals))]
+        candidate, edit, posterior, decision = proposals[rng.randrange(len(proposals))]
         proposed = score_graph(candidate)
         raw = proposed.total - current_score.total
-        delta = raw + _pop_adjust(edit, posterior)
+        delta = raw + _edit_adjust(edit, posterior, decision)
         accept = raw >= 0 or rng.random() < math.exp(max(delta, -700.0))
         parent = state_id
         if accept:

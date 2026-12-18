@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Literal
 
 from bubbleblower.features import BubbleFeatures
 
@@ -96,4 +97,54 @@ def classify_bubble(features: BubbleFeatures, *, mode: str = "coverage") -> Post
         p_other=probs[2],
         decision=decision,
         confidence=max(probs),
+    )
+
+
+LaunchAction = Literal["merge", "split", "none"]
+
+
+@dataclass(frozen=True)
+class LaunchDecision:
+    """Launch criterion decision for one bubble: ``merge``, ``split``, or ``none``."""
+
+    bubble_id: str
+    action: LaunchAction
+    posterior: Posterior
+    reason: str
+
+
+def choose_launch_action(
+    features: BubbleFeatures,
+    *,
+    mode: str = "coverage",
+    posterior: Posterior | None = None,
+    min_confidence: float = 0.6,
+) -> LaunchDecision:
+    """Decide whether a bubble candidate should trigger ``merge``, ``split``, or ``none``.
+
+    - ``merge``: confident sequencing-error bubble (collapse by popping the minor branch).
+    - ``split``: confident strain bubble with disjoint branch colours (split shared ends).
+    - ``none``: ambiguous, balanced, or low-confidence bubble (leave untouched unless
+      global score improves on its own).
+    """
+    post = posterior if posterior is not None else classify_bubble(features, mode=mode)
+    if post.decision == "error" and post.p_error >= min_confidence:
+        return LaunchDecision(
+            bubble_id=features.bubble_id,
+            action="merge",
+            posterior=post,
+            reason=f"p_error={post.p_error:.3f} >= {min_confidence:.2f}",
+        )
+    if post.decision == "strain" and post.p_strain >= min_confidence and features.colours_disjoint:
+        return LaunchDecision(
+            bubble_id=features.bubble_id,
+            action="split",
+            posterior=post,
+            reason=f"p_strain={post.p_strain:.3f} with disjoint branch colours",
+        )
+    return LaunchDecision(
+        bubble_id=features.bubble_id,
+        action="none",
+        posterior=post,
+        reason=f"decision={post.decision} confidence={post.confidence:.3f}",
     )
