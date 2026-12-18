@@ -155,3 +155,26 @@ def load_bench_graph(
         cdbg = filter_colours(cdbg, namespaces=namespaces)
     graph = adopt_cfa(cfa, cdbg=cdbg, coverage_source="cfa_coverage_column")
     return root, graph
+
+
+def load_read_taxids(bench_dir: Path | str) -> dict[str, str]:
+    """Read pre-generation read-to-genome taxids from ``ground_truth/read_to_genome.tsv``.
+
+    Raises ``ContractError`` when the table is absent, empty, or lacks the
+    ``read_id`` / ``genome_id`` columns. Returned taxids are for evaluation
+    only and must never be loaded onto ``AssemblyGraph`` as input colours.
+    """
+    from metametro.errors import ContractError
+    from metametro.tables import read_tsv
+
+    base = Path(bench_dir)
+    path = base if base.is_file() else base / "ground_truth" / "read_to_genome.tsv"
+    if not path.is_file():
+        raise ContractError([f"missing pre-generation read taxid table: {path}"])
+    header, rows = read_tsv(path)
+    if "read_id" not in header or "genome_id" not in header:
+        raise ContractError([f"read_to_genome.tsv at {path} must have read_id and genome_id columns"])
+    mapping = {row["read_id"]: row["genome_id"] for row in rows if row.get("read_id")}
+    if not mapping:
+        raise ContractError([f"read_to_genome.tsv at {path} has no read rows"])
+    return mapping
