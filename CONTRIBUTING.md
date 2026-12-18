@@ -22,7 +22,7 @@ Inputs (MetaMetro ToCUMG / benchbuild / GFA / FASTG / FASTQ read colours)
   + contigs, evaluate, assembly_metrics, animate (GIF / MP4)
 
 CLI (bubbleblower.cli → bubbleblower.pipeline):
-  → with --cdbg or --out-dir: load_assembly → run_search → write_result
+  → with --cdbg or --out-dir: load_assembly → greedy_search/beam_search/mcmc_search → write_result
   → otherwise: built-in strain bubble (run_demo) → JSON {status, ok, decision, ...}
 
 tests/          mandatory vs optional pytest

@@ -114,3 +114,16 @@ def test_cli_bootstrap_writes_tables(tmp_path: Path) -> None:
     assert rc == 0
     for name in ("edit_confidence.tsv", "link_confidence.tsv", "contig_confidence.tsv", "manifest.yaml"):
         assert (tmp_path / "bootstrap" / name).is_file()
+
+
+@pytest.mark.mandatory
+def test_link_junction_key_no_dinucleotide_collapse_on_bench(tmp_path: Path) -> None:
+    """When overlap and metadata['k'] are absent, distinct links must not collapse to 2-mers."""
+    from bubbleblower.bench_input import load_bench_graph
+    from bubbleblower.bootstrap import link_junction_key
+
+    _root, graph = load_bench_graph("bubble_strain_3_n50", namespaces=("composition",), root=tmp_path)
+    keys = [link_junction_key(graph, link) for link in graph.cdbg.links]
+    assert all(len(key) > 2 for key in keys)
+    # 50-bubble bench has >100 distinct junctions; must not collapse to <=16 dinucleotides
+    assert len(set(keys)) >= 100
