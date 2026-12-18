@@ -39,7 +39,7 @@ def run() -> int:
     }
     missing = [str(path) for path in paths.values() if not path.exists()]
     minimap2 = os.environ.get("MINIMAP2") or shutil.which("minimap2")
-    if minimap2 is None or not Path(minimap2).exists():
+    if minimap2 is None or not Path(minimap2).is_file() or not os.access(minimap2, os.X_OK):
         missing.append("minimap2 (set MINIMAP2 or put minimap2 on PATH)")
     else:
         paths["minimap2"] = Path(minimap2)
