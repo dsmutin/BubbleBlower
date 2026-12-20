@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
+import sys
 from pathlib import Path
 
 import pytest
 
 from bubbleblower.fixtures import error_bubble
+from bubbleblower.graph import records_to_tocumg
 from bubbleblower.pipeline import load_assembly
 from bubbleblower.report import write_result
 from bubbleblower.search import beam_search, greedy_search, mcmc_search
@@ -28,6 +31,70 @@ def test_beam_and_mcmc_do_not_lose_score() -> None:
     assert beam.scores[-1].total > beam.scores[0].total
     assert "E" not in beam.graph.member_ids()
     assert "E" not in greedy.graph.member_ids()
+
+
+def _unitig_chain(count: int):
+    nodes = []
+    links = []
+    for index in range(count):
+        nodes.append(
+            {
+                "id": f"N{index}",
+                "sequence": "ACGTACGT",
+                "colors": [0],
+                "coverage": 10.0,
+            }
+        )
+        if index:
+            links.append(
+                {
+                    "id": f"e{index}",
+                    "source": f"N{index - 1}",
+                    "target": f"N{index}",
+                    "colors": [0],
+                    "coverage": 10.0,
+                }
+            )
+    graph = records_to_tocumg(
+        graph_id="beam_chain",
+        colors=[{"color_id": "0", "namespace": "sample", "value": "taxon_1"}],
+        nodes=nodes,
+        links=links,
+    )
+    for link in graph.cdbg.links:
+        link.overlap = 0
+    return graph
+
+
+def test_beam_round_never_keeps_the_same_state_twice() -> None:
+    source, start = inspect.getsourcelines(beam_search)
+    beam_line = start + next(
+        index for index, line in enumerate(source) if line.strip().startswith("beam = [")
+    )
+    rounds: list[tuple[list[int], list[int]]] = []
+
+    def tracer(frame, event, _arg):
+        if event == "line" and frame.f_code is beam_search.__code__ and frame.f_lineno == beam_line:
+            chosen = frame.f_locals["chosen"]
+            rounds.append(([item[1] for item in chosen], [id(item[3]) for item in chosen]))
+        return tracer
+
+    previous = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        beam_search(
+            _unitig_chain(2),
+            beam_width=3,
+            max_iterations=3,
+            min_score_gain=-3,
+            max_runtime_s=None,
+        )
+    finally:
+        sys.settrace(previous)
+    assert rounds
+    for state_ids, graph_ids in rounds:
+        assert len(state_ids) == len(set(state_ids))
+        assert len(graph_ids) == len(set(graph_ids))
 
 
 def test_result_tables_round_trip_coverage(tmp_path: Path) -> None:
