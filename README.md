@@ -18,14 +18,14 @@ Concepts and contracts: [wiki](https://github.com/dsmutin/BubbleBlower/wiki). Ve
 1. **Load** a ToCUMG directory (`--cdbg`), or the built-in strain bubble when no graph is given. That bubble is a CFA compacted by MetaMetro.
 2. **Detect** bubbles between a shared source and sink.
 3. **Classify** each bubble. Two Bayesian posteriors exist: `coverage` (Poisson coverage, model `coverage-poisson-1`) and `multimodal` (coverage plus colour equality, long-read linkage, and k-mer support). They return probabilities and do not edit the graph. `choose_launch_action` turns a posterior into `merge`, `split`, or `none`.
-4. **Search** reversible edits. A `merge` decision proposes only a pop of the minor branch. A `split` decision proposes only a split, with a colour mask when branch colours differ from the shared node. A `none` decision proposes no edit. Greedy and beam search keep an edit only when the global score rises. MCMC may accept a downhill move and returns the best state. Same-colour unitig merging lives separately in `debubblers.compact_same_colour` via `edits.merge_adjacent`.
+4. **Search** reversible edits. A `merge` decision proposes a pop of the minor branch and a colour-union merge. An adjacent colour-union merge joins two unitigs and keeps both colour sets. Two bubble unitigs merge only when their sequences match. A `split` decision proposes only a split, with a colour mask when branch colours differ from the shared node. A `none` decision proposes no edit. Greedy and beam search keep an edit only when the global score rises. MCMC may accept a downhill move and returns the best state. Same-colour unitig merging lives separately in `debubblers.compact_same_colour` via `edits.merge_adjacent`.
 5. **Write** the resolved ToCUMG and three tables: `bubble_results.tsv`, `edit_history.tsv`, `state_scores.tsv`.
 
 Graph-only modes `kmer_divergence` and `colour_topology` are fixed thresholds on sequence and colour. They label a simple bubble as error, variation, or multi, then pop, retain, or split. They are not a trained model.
 
 ## What the implementation is expected to do
 
-The implemented launch criterion is `choose_launch_action`. It chooses pop, split, or no edit. It does not yet merge two nodes and union their colours. A split can partition colour with a binary 0/1 mask or a weight in `[0, 1]`. An ML criterion on the MetaMetro GCN (NumPy or PyTorch Geometric) is not implemented.
+The implemented launch criterion is `choose_launch_action`. A `merge` decision can pop a branch or merge two unitigs and union their colours. Two bubble unitigs merge only when their sequences match. A split can partition colour with a binary 0/1 mask or a weight in `[0, 1]`. An ML criterion on the MetaMetro GCN (NumPy or PyTorch Geometric) is not implemented.
 
 Debubbling with those edits is to be compared with the assembler's own bubble removal on AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime, from pinned inputs. That comparison is not in the tree. The synthetic benchmark (`examples/benchmark/run.py`, seed 42) scores AMBER F1 on 50 fixture bubbles. Its colours are labels on the CFA, not taxids assigned before read simulation. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

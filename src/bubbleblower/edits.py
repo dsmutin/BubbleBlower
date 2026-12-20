@@ -9,6 +9,8 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from metametro.formats.cdbg.model import Link, NodeMap, Unitig
 
 from bubbleblower.detect import Bubble
@@ -63,6 +65,66 @@ def _add_unitig(
         "parent_instance": parent,
     }
     return unitig_id
+
+
+def _snapshot_annotations(graph: AssemblyGraph) -> list:
+    return copy.deepcopy(getattr(graph.cdbg, "annotations", []))
+
+
+def _retarget_annotations(
+    graph: AssemblyGraph,
+    removed: set[str],
+    new_id: str | None,
+    *,
+    prefer: str | None = None,
+) -> None:
+    """Point node annotations at the merged unitig and drop rows for removed targets."""
+    layers = getattr(graph.cdbg, "annotations", None)
+    if not layers:
+        return
+    link_ids = {link.link_id for link in graph.cdbg.links}
+    unitig_ids = {unitig.unitig_id for unitig in graph.cdbg.unitigs}
+    internal_nodes = {row.cfa_node_id for row in graph.cdbg.mapping}
+    internal_edges = {edge_id for unitig in graph.cdbg.unitigs for edge_id in unitig.internal_edge_ids}
+    kept_layers = []
+    for layer in layers:
+        rows = list(enumerate(layer.target_ids.tolist()))
+        if prefer is not None:
+            rows.sort(key=lambda item: 0 if item[1] == prefer else 1)
+        kept_ids = []
+        kept_rows = []
+        seen: set[str] = set()
+        for index, target in rows:
+            mapped = (
+                new_id
+                if layer.target_type == "node" and new_id is not None and target in removed
+                else target
+            )
+            if layer.target_type == "node" and mapped not in unitig_ids:
+                continue
+            if layer.target_type == "edge" and mapped not in link_ids:
+                continue
+            if layer.target_type == "internal_node" and mapped not in internal_nodes:
+                continue
+            if layer.target_type == "internal_edge" and mapped not in internal_edges:
+                continue
+            if mapped in seen:
+                continue
+            seen.add(mapped)
+            kept_ids.append(mapped)
+            kept_rows.append(layer.values[index])
+        if not kept_ids:
+            continue
+        needed = max((len(str(item)) for item in kept_ids), default=1)
+        current = (
+            int(layer.target_ids.dtype.itemsize / 4)
+            if layer.target_ids.dtype.kind == "U"
+            else needed
+        )
+        layer.target_ids = np.asarray(kept_ids, dtype=f"<U{max(needed, current)}")
+        layer.values = np.asarray(kept_rows, dtype=layer.values.dtype)
+        kept_layers.append(layer)
+    graph.cdbg.annotations = kept_layers
 
 
 def _drop_unitig(graph: AssemblyGraph, unitig_id: str) -> None:
@@ -125,6 +187,11 @@ def pop_branch(graph: AssemblyGraph, bubble: Bubble, branch_index: int) -> tuple
         "node_coverage": {unitig_id: updated.node_coverage[unitig_id] for unitig_id in branch.path},
         "link_coverage": {link_id: updated.link_coverage[link_id] for link_id in branch_links},
         "lineage": {unitig_id: dict(updated.lineage[unitig_id]) for unitig_id in branch.path},
+        "colour_weights": {
+            unitig_id: copy.deepcopy(updated.colour_weights[unitig_id])
+            for unitig_id in branch.path
+            if unitig_id in updated.colour_weights
+        },
     }
     updated.cdbg.unitigs = [unitig for unitig in updated.cdbg.unitigs if unitig.unitig_id not in removed_ids]
     updated.cdbg.links = [link for link in updated.cdbg.links if link.link_id not in link_ids]
@@ -132,6 +199,7 @@ def pop_branch(graph: AssemblyGraph, bubble: Bubble, branch_index: int) -> tuple
     for unitig_id in branch.path:
         updated.node_coverage.pop(unitig_id, None)
         updated.lineage.pop(unitig_id, None)
+        updated.colour_weights.pop(unitig_id, None)
     for link_id in branch_links:
         updated.link_coverage.pop(link_id, None)
     edit = Edit(
@@ -158,6 +226,8 @@ def restore_pop(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     updated.node_coverage.update(edit.payload["node_coverage"])
     updated.link_coverage.update(edit.payload["link_coverage"])
     updated.lineage.update({key: dict(value) for key, value in edit.payload["lineage"].items()})
+    for unitig_id, weights in edit.payload.get("colour_weights", {}).items():
+        updated.colour_weights[unitig_id] = copy.deepcopy(weights)
     updated.validate()
     return updated
 
@@ -192,6 +262,18 @@ def duplicate_instance(graph: AssemblyGraph, instance_id: str) -> tuple[Assembly
     return updated, edit
 
 
+def _instance_link_signature(graph: AssemblyGraph, unitig_id: str) -> tuple:
+    """Return incident link ends, including the reverse strand, for one instance."""
+    items = []
+    for link in graph.cdbg.links:
+        orientation = link.orientation or "++"
+        if link.source == unitig_id:
+            items.append(("out", link.target, orientation, link.overlap))
+        if link.target == unitig_id:
+            items.append(("in", link.source, orientation, link.overlap))
+    return tuple(sorted(items, key=lambda item: (item[0], item[1], item[2], item[3] is None, item[3] or 0)))
+
+
 def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: str | None = None) -> tuple[AssemblyGraph, Edit]:
     """Merge instances that share one sequence. Coverage is summed. Colours are united.
 
@@ -204,6 +286,16 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
     sequences = {updated.unitig(unitig_id).sequence for unitig_id in ids}
     if len(sequences) != 1:
         raise ValueError("merge requires identical sequences")
+    id_set = set(ids)
+    if any(
+        link.source in id_set and link.target in id_set and link.source != link.target
+        for link in graph.cdbg.links
+    ):
+        raise ValueError("merge refuses instances that are linked to each other")
+    signatures = [_instance_link_signature(graph, unitig_id) for unitig_id in ids]
+    linked = [signature for signature in signatures if signature]
+    if len(linked) >= 2 and len(set(linked)) != 1:
+        raise ValueError("merge refuses instances whose incident links differ")
     target = target_id or ids[0]
     if target not in ids:
         raise ValueError("target must be one of the merged instances")
@@ -223,6 +315,12 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
             if link.source in ids or link.target in ids
         },
         "lineage": {unitig_id: dict(updated.lineage[unitig_id]) for unitig_id in ids},
+        "colour_weights": {
+            unitig_id: copy.deepcopy(updated.colour_weights[unitig_id])
+            for unitig_id in ids
+            if unitig_id in updated.colour_weights
+        },
+        "annotations": _snapshot_annotations(updated),
     }
     colours: set[int] = set()
     coverage = 0.0
@@ -236,14 +334,33 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
             row.color_ids = sorted(colours)
     updated.node_coverage[target] = coverage
     remap = {unitig_id: target for unitig_id in others}
+    original_links = [copy.deepcopy(link) for link in updated.cdbg.links]
+    original_coverage = dict(updated.link_coverage)
+    remapped = {
+        link.link_id
+        for link in updated.cdbg.links
+        if link.source in remap or link.target in remap
+    }
     for link in updated.cdbg.links:
         if link.source in remap:
             link.source = remap[link.source]
         if link.target in remap:
             link.target = remap[link.target]
-    _collapse_parallel(updated)
+    before_ids = {link.link_id for link in updated.cdbg.links}
+    _collapse_parallel(updated, only_link_ids=remapped)
+    collapsed = before_ids - {link.link_id for link in updated.cdbg.links}
+    incident_ids = {link.link_id for link in snapshot["links"]}
+    snapshot["collapsed_links"] = [
+        link for link in original_links if link.link_id in collapsed and link.link_id not in incident_ids
+    ]
+    snapshot["collapsed_coverage"] = {
+        link_id: original_coverage[link_id]
+        for link_id in collapsed
+        if link_id not in incident_ids
+    }
     for unitig_id in others:
         _drop_unitig(updated, unitig_id)
+    _retarget_annotations(updated, set(others), target, prefer=target)
     edit = Edit(
         edit_id=_remember(updated, "merge"),
         edit_type="merge",
@@ -257,33 +374,144 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
 
 
 def merge_adjacent(
-    graph: AssemblyGraph, link_id: str, *, copy_graph: bool = True
+    graph: AssemblyGraph,
+    link_id: str,
+    *,
+    copy_graph: bool = True,
+    union_colours: bool = False,
 ) -> tuple[AssemblyGraph, Edit]:
     """Collapse one link into a single unitig.
 
     The source must have only this outgoing link and the target only this
-    incoming link. Colours must be equal and non-empty. The stored overlap is
-    consumed. A missing overlap is refused. ``copy_graph`` is false when the
-    caller already holds the only copy and can accept an in-place edit.
+    incoming link. By default colours must be equal and non-empty.
+    ``union_colours`` keeps both colour sets on the joined unitig.
+    The stored overlap is consumed. A missing overlap is refused.
+    ``copy_graph`` is false when the caller already holds the only copy
+    and can accept an in-place edit.
     """
-    updated = graph.copy() if copy_graph else graph
+    updated = graph.copy()
     link = updated.link(link_id)
     if link.overlap is None:
         raise ValueError(f"link {link_id} has no overlap")
-    outgoing = [item for item in updated.cdbg.links if item.source == link.source]
-    incoming = [item for item in updated.cdbg.links if item.target == link.target]
+    if link.orientation not in (None, "++"):
+        raise ValueError(f"adjacent merge requires a ++ link, got {link.orientation}")
+    if link.source == link.target:
+        raise ValueError(f"adjacent merge refuses a self-loop: {link_id}")
+    strand = link.orientation or "++"
+    outgoing = [
+        item
+        for item in updated.cdbg.links
+        if item.source == link.source and (item.orientation or "++")[0] == strand[0]
+    ]
+    incoming = [
+        item
+        for item in updated.cdbg.links
+        if item.target == link.target and (item.orientation or "++")[1] == strand[1]
+    ]
     if len(outgoing) != 1 or outgoing[0].link_id != link_id:
         raise ValueError(f"{link.source} is not a simple path into {link_id}")
     if len(incoming) != 1 or incoming[0].link_id != link_id:
         raise ValueError(f"{link.target} is not a simple path out of {link_id}")
+    twin_orientation = _twin_orientation(strand)
+    reverse_in = [
+        item
+        for item in updated.cdbg.links
+        if item.target == link.source and (item.orientation or "++")[1] == twin_orientation[1]
+    ]
+    reverse_out = [
+        item
+        for item in updated.cdbg.links
+        if item.source == link.target and (item.orientation or "++")[0] == twin_orientation[0]
+    ]
+    twin_ids_before = {
+        item.link_id
+        for item in updated.cdbg.links
+        if item.source == link.target
+        and item.target == link.source
+        and (item.orientation or "++") == twin_orientation
+    }
+    reverse_target_in = [
+        item
+        for item in updated.cdbg.links
+        if item.target == link.target and (item.orientation or "++")[1] == twin_orientation[1]
+    ]
+    reverse_source_out = [
+        item
+        for item in updated.cdbg.links
+        if item.source == link.source and (item.orientation or "++")[0] == twin_orientation[0]
+    ]
+    reverse_links = reverse_in + reverse_out + reverse_target_in + reverse_source_out
+    allowed_twins = set(twin_ids_before)
+    forward_in = [
+        item
+        for item in updated.cdbg.links
+        if item.target == link.source and (item.orientation or "++")[1] == strand[0]
+    ]
+    forward_out = [
+        item
+        for item in updated.cdbg.links
+        if item.source == link.target and (item.orientation or "++")[0] == strand[1]
+    ]
+    for neighbour in (*forward_in, *forward_out):
+        allowed_twins.update(
+            item.link_id
+            for item in updated.cdbg.links
+            if item.source == neighbour.target
+            and item.target == neighbour.source
+            and (item.orientation or "++") == _twin_orientation(neighbour.orientation)
+        )
+    if len(twin_ids_before) > 1 or any(item.link_id not in allowed_twins for item in reverse_links):
+        raise ValueError(f"{link_id} is not a simple path on the reverse strand")
+    if reverse_links and not twin_ids_before:
+        raise ValueError(f"{link_id} is missing its reverse twin")
     left = updated.unitig(link.source)
     right = updated.unitig(link.target)
-    if not left.color_ids or list(left.color_ids) != list(right.color_ids):
-        raise ValueError("adjacent merge requires equal non-empty colours")
+    if union_colours:
+        joined_colours = sorted(set(left.color_ids) | set(right.color_ids))
+        if not joined_colours:
+            raise ValueError("adjacent colour-union merge requires non-empty colours")
+    else:
+        if not left.color_ids or list(left.color_ids) != list(right.color_ids):
+            raise ValueError("adjacent merge requires equal non-empty colours")
+        joined_colours = list(left.color_ids)
     if link.overlap > len(right.sequence):
         raise ValueError(f"overlap on {link_id} is longer than the target")
+    if link.overlap and left.sequence[-link.overlap :] != right.sequence[: link.overlap]:
+        raise ValueError(f"link {link_id} overlap does not match the sequences")
+    mismatched_twins = [
+        item.link_id
+        for item in updated.cdbg.links
+        if item.link_id != link_id
+        and item.source == link.target
+        and item.target == link.source
+        and (item.orientation or "++") == _twin_orientation(link.orientation)
+        and item.overlap != link.overlap
+    ]
+    if mismatched_twins:
+        raise ValueError(f"link {link_id} has a reverse twin with a different overlap")
     joined = left.sequence + right.sequence[link.overlap :]
     touched = {link.source, link.target}
+    preview_twins = {
+        item.link_id
+        for item in updated.cdbg.links
+        if item.link_id != link_id
+        and item.source == link.target
+        and item.target == link.source
+        and (item.orientation or "++") == _twin_orientation(link.orientation)
+        and item.overlap == link.overlap
+    }
+    for item in updated.cdbg.links:
+        if item.link_id == link_id or item.link_id in preview_twins or not item.overlap:
+            continue
+        if item.source not in touched and item.target not in touched:
+            continue
+        orientation = item.orientation or "++"
+        source_seq = joined if item.source in touched else updated.unitig(item.source).sequence
+        target_seq = joined if item.target in touched else updated.unitig(item.target).sequence
+        left_seq = _oriented_sequence(source_seq, orientation[0])
+        right_seq = _oriented_sequence(target_seq, orientation[1])
+        if left_seq[-item.overlap :] != right_seq[: item.overlap]:
+            raise ValueError(f"link {item.link_id} overlap does not match the merged sequence")
     snapshot = {
         "unitigs": [copy.deepcopy(updated.unitig(unitig_id)) for unitig_id in touched],
         "mapping": [copy.deepcopy(row) for row in updated.cdbg.mapping if row.unitig_id in touched],
@@ -299,47 +527,117 @@ def merge_adjacent(
             if item.source in touched or item.target in touched
         },
         "lineage": {unitig_id: dict(updated.lineage[unitig_id]) for unitig_id in touched},
+        "colour_weights": {
+            unitig_id: copy.deepcopy(updated.colour_weights[unitig_id])
+            for unitig_id in touched
+            if unitig_id in updated.colour_weights
+        },
+        "annotations": _snapshot_annotations(updated),
     }
     coverage = (updated.node_coverage[link.source] + updated.node_coverage[link.target]) / 2.0
     new_id = _add_unitig(
         updated,
         sequence=joined,
-        color_ids=list(left.color_ids),
+        color_ids=joined_colours,
         coverage=coverage,
         parent=link.source,
     )
+    twin_ids = {
+        item.link_id
+        for item in updated.cdbg.links
+        if item.link_id != link_id
+        and item.source == link.target
+        and item.target == link.source
+        and (item.orientation or "++") == _twin_orientation(link.orientation)
+        and item.overlap == link.overlap
+    }
     for item in updated.cdbg.links:
-        if item.link_id == link_id:
+        if item.link_id == link_id or item.link_id in twin_ids:
             continue
         if item.source in touched:
             item.source = new_id
         if item.target in touched:
             item.target = new_id
-    updated.cdbg.links = [item for item in updated.cdbg.links if item.link_id != link_id]
-    updated.link_coverage.pop(link_id, None)
+    drop_ids = {link_id, *twin_ids}
+    updated.cdbg.links = [item for item in updated.cdbg.links if item.link_id not in drop_ids]
+    for drop_id in drop_ids:
+        updated.link_coverage.pop(drop_id, None)
     for unitig_id in touched:
         _drop_unitig(updated, unitig_id)
+    _retarget_annotations(updated, touched, new_id, prefer=link.source)
+    _require_link_overlaps(
+        updated,
+        {
+            item.link_id
+            for item in updated.cdbg.links
+            if item.source == new_id or item.target == new_id
+        },
+    )
     edit = Edit(
         edit_id=_remember(updated, "merge"),
         edit_type="merge",
         source_ids=(link.source, link.target),
         target_ids=(new_id,),
-        reason=f"merge adjacent {link.source} {link.target}",
+        reason=(
+            f"merge adjacent union {link.source} {link.target}"
+            if union_colours
+            else f"merge adjacent {link.source} {link.target}"
+        ),
         payload=snapshot,
     )
     updated.validate()
+    if not copy_graph:
+        graph.cdbg = updated.cdbg
+        graph.node_coverage = updated.node_coverage
+        graph.link_coverage = updated.link_coverage
+        graph.lineage = updated.lineage
+        graph.read_support = updated.read_support
+        graph.colour_weights = updated.colour_weights
+        graph.coverage_source = updated.coverage_source
+        graph._seq = updated._seq
+        return graph, edit
     return updated, edit
 
 
-def _collapse_parallel(graph: AssemblyGraph) -> None:
-    """Sum coverage of links that share endpoints, orientation, and colours."""
+def _oriented_sequence(sequence: str, strand: str) -> str:
+    if strand == "+":
+        return sequence
+    if strand == "-":
+        return sequence.translate(str.maketrans("ACGTNacgtn", "TGCANtgcan"))[::-1]
+    raise ValueError(f"strand must be + or -, got {strand}")
+
+
+def _require_link_overlaps(graph: AssemblyGraph, link_ids: set[str] | None = None) -> None:
+    """Refuse a merge that leaves a stored overlap unmatched."""
+    for link in graph.cdbg.links:
+        if link_ids is not None and link.link_id not in link_ids:
+            continue
+        if not link.overlap:
+            continue
+        orientation = link.orientation or "++"
+        left = _oriented_sequence(graph.unitig(link.source).sequence, orientation[0])
+        right = _oriented_sequence(graph.unitig(link.target).sequence, orientation[1])
+        if left[-link.overlap :] != right[: link.overlap]:
+            raise ValueError(f"link {link.link_id} overlap does not match the merged sequence")
+
+
+def _collapse_parallel(graph: AssemblyGraph, only_link_ids: set[str] | None = None) -> None:
+    """Sum coverage of links that share endpoints, orientation, and colours.
+
+    ``only_link_ids`` limits the collapse to groups touched by a merge.
+    """
     grouped: dict[tuple, list[Link]] = {}
     for link in graph.cdbg.links:
-        key = (link.source, link.target, link.orientation, tuple(link.color_ids))
+        key = (link.source, link.target, link.orientation, link.overlap, tuple(link.color_ids))
         grouped.setdefault(key, []).append(link)
     kept: list[Link] = []
     coverage: dict[str, float] = {}
     for links in grouped.values():
+        if only_link_ids is not None and not any(link.link_id in only_link_ids for link in links):
+            kept.extend(links)
+            for link in links:
+                coverage[link.link_id] = graph.link_coverage[link.link_id]
+            continue
         head = links[0]
         total = sum(graph.link_coverage[link.link_id] for link in links)
         kept.append(head)
@@ -562,13 +860,16 @@ def _restore_merge(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     payload = edit.payload
     target = edit.target_ids[0]
     _drop_unitig(updated, target)
-    incident = {
-        link.link_id
-        for link in updated.cdbg.links
-        if link.source == target or link.target == target
-    }
-    updated.cdbg.links = [link for link in updated.cdbg.links if link.link_id not in incident]
-    for link_id in incident:
+    owned = {link.link_id for link in payload["links"]}
+    owned.update(link.link_id for link in payload.get("collapsed_links", []))
+    if target not in edit.source_ids:
+        owned.update(
+            link.link_id
+            for link in updated.cdbg.links
+            if link.source == target or link.target == target
+        )
+    updated.cdbg.links = [link for link in updated.cdbg.links if link.link_id not in owned]
+    for link_id in owned:
         updated.link_coverage.pop(link_id, None)
     updated.cdbg.unitigs.extend(copy.deepcopy(payload["unitigs"]))
     updated.cdbg.mapping.extend(copy.deepcopy(payload["mapping"]))
@@ -576,5 +877,14 @@ def _restore_merge(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     updated.node_coverage.update(payload["node_coverage"])
     updated.link_coverage.update(payload["link_coverage"])
     updated.lineage.update({key: dict(value) for key, value in payload["lineage"].items()})
+    present = {link.link_id for link in updated.cdbg.links}
+    for link in payload.get("collapsed_links", []):
+        if link.link_id not in present:
+            updated.cdbg.links.append(copy.deepcopy(link))
+            updated.link_coverage[link.link_id] = payload["collapsed_coverage"][link.link_id]
+    for unitig_id, weights in payload.get("colour_weights", {}).items():
+        updated.colour_weights[unitig_id] = copy.deepcopy(weights)
+    if "annotations" in payload:
+        updated.cdbg.annotations = copy.deepcopy(payload["annotations"])
     updated.validate()
     return updated

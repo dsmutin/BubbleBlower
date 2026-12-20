@@ -220,6 +220,7 @@ def compact_same_colour(graph: AssemblyGraph) -> AssemblyGraph:
     Different colours are left apart.
     """
     current = graph.copy()
+    skipped: set[str] = set()
     for _ in range(len(current.cdbg.links) + 1):
         chosen = None
         outgoing: dict[str, int] = {}
@@ -228,9 +229,11 @@ def compact_same_colour(graph: AssemblyGraph) -> AssemblyGraph:
             outgoing[link.source] = outgoing.get(link.source, 0) + 1
             incoming[link.target] = incoming.get(link.target, 0) + 1
         for link in current.cdbg.links:
+            if link.link_id in skipped:
+                continue
             if outgoing.get(link.source, 0) != 1 or incoming.get(link.target, 0) != 1:
                 continue
-            if link.overlap is None or link.orientation != "++":
+            if link.overlap is None or link.orientation != "++" or link.source == link.target:
                 continue
             left = current.unitig(link.source).color_ids
             right = current.unitig(link.target).color_ids
@@ -239,7 +242,10 @@ def compact_same_colour(graph: AssemblyGraph) -> AssemblyGraph:
                 break
         if chosen is None:
             break
-        current, _edit = merge_adjacent(current, chosen, copy_graph=False)
+        try:
+            current, _edit = merge_adjacent(current, chosen, copy_graph=False)
+        except ValueError:
+            skipped.add(chosen)
     return current
 
 

@@ -10,11 +10,12 @@ from __future__ import annotations
 import math
 import random
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 from bubbleblower.classify import LaunchDecision, Posterior, choose_launch_action, classify_bubble
 from bubbleblower.detect import Bubble, detect_bubbles
-from bubbleblower.edits import Edit, pop_branch, split_instance
+from bubbleblower.edits import Edit, merge_adjacent, merge_instances, pop_branch, split_instance
 from bubbleblower.features import extract_features
 from bubbleblower.graph import AssemblyGraph
 from bubbleblower.score import Score, score_graph
@@ -64,7 +65,10 @@ def _candidate_pop(graph: AssemblyGraph, bubble: Bubble) -> tuple[AssemblyGraph,
     index = min(range(len(coverages)), key=lambda item: coverages[item])
     if coverages[index] <= 0:
         return None
-    return pop_branch(graph, bubble, index)
+    try:
+        return pop_branch(graph, bubble, index)
+    except ValueError:
+        return None
 
 
 def _groups_for(bubble: Bubble, end: str) -> list[list[str]] | None:
@@ -103,23 +107,31 @@ def propose_edits(
     bubble: Bubble,
     *,
     decision: LaunchDecision | None = None,
-) -> list[tuple[AssemblyGraph, Edit]]:
-    """Propose edits for ``bubble``, gated by ``decision`` when provided.
+    max_instances: int | None = None,
+    deadline: float | None = None,
+) -> Iterator[tuple[AssemblyGraph, Edit]]:
+    """Yield edits for ``bubble``, gated by ``decision`` when provided.
 
     - ``decision.action == "none"``: propose no edits.
-    - ``decision.action == "merge"``: propose only ``pop``.
+    - ``decision.action == "merge"``: propose ``pop`` and colour-union merges.
     - ``decision.action == "split"``: propose only ``split`` (with branch colour masks).
-    - ``decision is None``: propose both ``pop`` and ``split``.
+    - ``decision is None``: propose ``pop``, ``split``, and colour-union merges.
     """
     if decision is not None and decision.action == "none":
-        return []
-    candidates: list[tuple[AssemblyGraph, Edit]] = []
+        return
+    if deadline is not None and time.monotonic() >= deadline:
+        return
     if decision is None or decision.action == "merge":
         popped = _candidate_pop(graph, bubble)
         if popped is not None:
-            candidates.append(popped)
+            yield popped
+        yield from _candidate_colour_union_merges(
+            graph, bubble, max_instances=max_instances, deadline=deadline
+        )
     if decision is None or decision.action == "split":
         for end in ("source", "sink"):
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             groups = _groups_for(bubble, end)
             if groups is None:
                 continue
@@ -130,8 +142,102 @@ def propose_edits(
             except ValueError:
                 continue
             edit.bubble_id = bubble.bubble_id
-            candidates.append((edited, edit))
-    return candidates
+            yield edited, edit
+
+
+def _branch_overlaps(graph: AssemblyGraph, bubble: Bubble, branch_index: int) -> tuple[int | None, ...]:
+    return tuple(graph.link(link_id).overlap for link_id in bubble.branches[branch_index].links)
+
+
+def _oriented(sequence: str, strand: str) -> str:
+    if strand == "+":
+        return sequence
+    return sequence.translate(str.maketrans("ACGTNacgtn", "TGCANtgcan"))[::-1]
+
+
+def _bubble_unitigs(bubble: Bubble) -> set[str]:
+    ids = {bubble.source, bubble.sink}
+    for branch in bubble.branches:
+        ids.update(branch.path)
+    return ids
+
+
+def _candidate_colour_union_merges(
+    graph: AssemblyGraph,
+    bubble: Bubble,
+    *,
+    max_instances: int | None = None,
+    deadline: float | None = None,
+) -> Iterator[tuple[AssemblyGraph, Edit]]:
+    """Yield adjacent colour-union merges and same-sequence bubble merges."""
+    members = _bubble_unitigs(bubble)
+    for link in graph.cdbg.links:
+        if link.source not in members or link.target not in members:
+            continue
+        if link.overlap is None or link.orientation not in (None, "++"):
+            continue
+        if max_instances is not None and len(graph.cdbg.unitigs) - 1 > max_instances:
+            break
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        try:
+            edited, edit = merge_adjacent(graph, link.link_id, union_colours=True)
+        except ValueError:
+            continue
+        edit.bubble_id = bubble.bubble_id
+        yield edited, edit
+    branch_ids = []
+    for branch_index, branch in enumerate(bubble.branches):
+        if len(branch.path) != 1:
+            continue
+        strands = branch.strands or ("+",)
+        branch_ids.append((branch_index, branch.path[0], strands[0]))
+    for index, (left_branch, left_id, left_strand) in enumerate(branch_ids):
+        for right_branch, right_id, right_strand in branch_ids[index + 1 :]:
+            if left_branch == right_branch or left_strand != right_strand:
+                continue
+            if _oriented(graph.unitig(left_id).sequence, left_strand) != _oriented(
+                graph.unitig(right_id).sequence, right_strand
+            ):
+                continue
+            if _branch_overlaps(graph, bubble, left_branch) != _branch_overlaps(graph, bubble, right_branch):
+                continue
+            if max_instances is not None and len(graph.cdbg.unitigs) - 1 > max_instances:
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            try:
+                edited, edit = merge_instances(graph, [left_id, right_id], left_id)
+            except ValueError:
+                continue
+            edit.bubble_id = bubble.bubble_id
+            yield edited, edit
+
+
+def propose_adjacent_merges(
+    graph: AssemblyGraph,
+    *,
+    max_instances: int | None = None,
+    deadline: float | None = None,
+) -> Iterator[tuple[AssemblyGraph, Edit]]:
+    """Yield colour-union merges of adjacent unitigs, including graphs with no bubble."""
+    if max_instances is not None and len(graph.cdbg.unitigs) - 1 > max_instances:
+        return
+    for link in graph.cdbg.links:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        if link.overlap is None or link.orientation not in (None, "++"):
+            continue
+        try:
+            edited, edit = merge_adjacent(graph, link.link_id, union_colours=True)
+        except ValueError:
+            continue
+        yield edited, edit
+
+
+def _free_merges_allowed(decisions: dict) -> bool:
+    """Adjacent merges outside a bubble stay off when any bubble says split or none."""
+    return all(decision.action == "merge" for decision in decisions.values())
 
 
 def _pop_adjust(edit: Edit, posterior: Posterior | None) -> float:
@@ -232,21 +338,33 @@ def greedy_search(
             result.bubbles = bubbles
             result.posteriors = [posteriors[_bubble_key(bubble)] for bubble in bubbles]
             result.launch_decisions = [decisions[_bubble_key(bubble)] for bubble in bubbles]
-        if not bubbles:
-            break
         base = result.scores[-1]
         best_graph: AssemblyGraph | None = None
         best_edit: Edit | None = None
         best_score: Score | None = None
         best_delta = min_score_gain
+        scored_any = False
         for bubble in bubbles:
+            if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                break
             key = _bubble_key(bubble)
             posterior = posteriors.get(key)
             decision = decisions.get(key)
-            for candidate, edit in propose_edits(current, bubble, decision=decision):
+            for candidate, edit in propose_edits(
+                current,
+                bubble,
+                decision=decision,
+                max_instances=max_instances,
+                deadline=None if max_runtime_s is None else started + max_runtime_s,
+            ):
+                scored_any = True
+                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                    break
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
                 scored = score_graph(candidate)
+                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                    break
                 raw = scored.total - base.total
                 if raw <= min_score_gain:
                     continue
@@ -256,6 +374,34 @@ def greedy_search(
                     best_graph = candidate
                     best_edit = edit
                     best_score = scored
+        if not scored_any and not _free_merges_allowed(decisions):
+            break
+        if _free_merges_allowed(decisions) and (
+            max_runtime_s is None or time.monotonic() < started + max_runtime_s
+        ):
+            for candidate, edit in propose_adjacent_merges(
+                current,
+                max_instances=max_instances,
+                deadline=None if max_runtime_s is None else started + max_runtime_s,
+            ):
+                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                    break
+                if len(candidate.cdbg.unitigs) > max_instances:
+                    continue
+                scored = score_graph(candidate)
+                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                    break
+                raw = scored.total - base.total
+                if raw <= min_score_gain:
+                    continue
+                delta = raw + _edit_adjust(edit, None, None)
+                if delta > best_delta:
+                    best_delta = delta
+                    best_graph = candidate
+                    best_edit = edit
+                    best_score = scored
+        if best_graph is None and not scored_any and not _free_merges_allowed(decisions):
+            break
         parent = state_id
         if best_graph is None or best_score is None:
             stalled += 1
@@ -321,14 +467,46 @@ def beam_search(
                 key = _bubble_key(bubble)
                 posterior = posteriors.get(key)
                 decision = decisions.get(key)
-                for candidate, edit in propose_edits(state, bubble, decision=decision):
+                for candidate, edit in propose_edits(
+                    state,
+                    bubble,
+                    decision=decision,
+                    max_instances=max_instances,
+                    deadline=None if max_runtime_s is None else started + max_runtime_s,
+                ):
+                    if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                        break
                     if len(candidate.cdbg.unitigs) > max_instances:
                         continue
                     scored = score_graph(candidate)
+                    if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                        break
                     raw = scored.total - base.total
                     if raw <= min_score_gain:
                         continue
                     adjust = _edit_adjust(edit, posterior, decision)
+                    child = next_state
+                    next_state += 1
+                    pool.append(
+                        (scored.total + adjust, child, state_id, candidate, [*edits, edit], [*scores, scored], edit)
+                    )
+            if _free_merges_allowed(decisions):
+                for candidate, edit in propose_adjacent_merges(
+                    state,
+                    max_instances=max_instances,
+                    deadline=None if max_runtime_s is None else started + max_runtime_s,
+                ):
+                    if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                        break
+                    if len(candidate.cdbg.unitigs) > max_instances:
+                        continue
+                    scored = score_graph(candidate)
+                    if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                        break
+                    raw = scored.total - base.total
+                    if raw <= min_score_gain:
+                        continue
+                    adjust = _edit_adjust(edit, None, None)
                     child = next_state
                     next_state += 1
                     pool.append(
@@ -392,17 +570,37 @@ def mcmc_search(
         decisions = _launch_map(current, bubbles, posteriors, mode)
         proposals = []
         for bubble in bubbles:
+            if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                break
             key = _bubble_key(bubble)
-            for item in propose_edits(current, bubble, decision=decisions.get(key)):
+            for item in propose_edits(
+                current,
+                bubble,
+                decision=decisions.get(key),
+                max_instances=max_instances,
+                deadline=None if max_runtime_s is None else started + max_runtime_s,
+            ):
                 if len(item[0].cdbg.unitigs) <= max_instances:
                     proposals.append((item[0], item[1], posteriors.get(key), decisions.get(key)))
+        if _free_merges_allowed(decisions):
+            for candidate, edit in propose_adjacent_merges(
+                current,
+                max_instances=max_instances,
+                deadline=None if max_runtime_s is None else started + max_runtime_s,
+            ):
+                if len(candidate.cdbg.unitigs) <= max_instances:
+                    proposals.append((candidate, edit, None, None))
         if not proposals:
             result.steps.append(
                 SearchStep(iteration, None, current_score.total, current_score.total, False, state_id, state_id)
             )
             break
+        if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+            break
         candidate, edit, posterior, decision = proposals[rng.randrange(len(proposals))]
         proposed = score_graph(candidate)
+        if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+            break
         raw = proposed.total - current_score.total
         delta = raw + _edit_adjust(edit, posterior, decision)
         accept = raw >= 0 or rng.random() < math.exp(max(delta, -700.0))

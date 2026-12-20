@@ -50,12 +50,12 @@ def test_all_search_algorithms_respect_launch_decisions(algo: str) -> None:
             return beam_search(graph, beam_width=2, max_iterations=4, mode=mode)
         return mcmc_search(graph, n_steps=10, seed=1, mode=mode)
 
-    # 1. merge -> only pop, never split
+    # 1. merge -> pop or colour-union merge, never split
     err_res = _run(error_bubble(), mode="coverage")
     assert len(err_res.launch_decisions) == 1
     assert err_res.launch_decisions[0].action == "merge"
     assert len(err_res.edits) >= 1
-    assert all(edit.edit_type == "pop" for edit in err_res.edits)
+    assert all(edit.edit_type in {"pop", "merge"} for edit in err_res.edits)
 
     # 2. split -> only split, never pop
     strain_res = _run(strain_bubble(), mode="multimodal")
