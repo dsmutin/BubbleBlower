@@ -8,7 +8,13 @@ from bubbleblower.detect import detect_bubbles
 from bubbleblower.edits import merge_adjacent, merge_instances, revert
 from bubbleblower.fixtures import strain_bubble
 from bubbleblower.graph import records_to_tocumg, semantic_signature, sequence_hash
-from bubbleblower.search import beam_search, greedy_search, mcmc_search, propose_adjacent_merges, propose_edits
+from bubbleblower.search import (
+    beam_search,
+    greedy_search,
+    mcmc_search,
+    propose_adjacent_merges,
+    propose_edits,
+)
 
 
 def _adjacent_pair():
@@ -255,6 +261,55 @@ def test_double_stranded_chain_still_proposes_adjacent_merge() -> None:
 
 
 @pytest.mark.mandatory
+def test_parallel_forward_links_are_tried_once(monkeypatch) -> None:
+    import bubbleblower.search as search
+
+    graph = _adjacent_pair()
+    left = graph.unitig_id_for_member("A")
+    right = graph.unitig_id_for_member("B")
+    graph.cdbg.links.append(
+        graph.cdbg.links[0].__class__(
+            link_id="eAB2",
+            source=left,
+            target=right,
+            orientation="++",
+            overlap=0,
+            color_ids=[0, 1],
+        )
+    )
+    graph.link_coverage["eAB2"] = 8.0
+    calls: list[str] = []
+    original = search.merge_adjacent
+
+    def counted(graph, link_id, **kwargs):
+        calls.append(link_id)
+        return original(graph, link_id, **kwargs)
+
+    monkeypatch.setattr(search, "merge_adjacent", counted)
+    seen: set[tuple[str, ...]] = set()
+    assert list(propose_adjacent_merges(graph, skip_pairs=seen)) == []
+    assert len(calls) == 1
+    assert (left, right) in seen
+
+
+@pytest.mark.mandatory
+def test_greedy_does_not_rebuild_an_adjacent_merge_on_a_stalled_state(monkeypatch) -> None:
+    import bubbleblower.search as search
+
+    graph = _adjacent_pair()
+    calls: list[str] = []
+    original = search.merge_adjacent
+
+    def counted(graph, link_id, **kwargs):
+        calls.append(link_id)
+        return original(graph, link_id, **kwargs)
+
+    monkeypatch.setattr(search, "merge_adjacent", counted)
+    greedy_search(graph, max_iterations=3, patience=3, min_score_gain=10, mode="coverage")
+    assert calls.count("eAB") == 1
+
+
+@pytest.mark.mandatory
 def test_adjacent_merge_keeps_node_annotation_and_rolls_back() -> None:
     from metametro.formats.cdbg.annotations import annotate_cdbg
 
@@ -454,3 +509,91 @@ def test_isolated_copy_does_not_bypass_link_signature() -> None:
     graph.lineage[copy_id] = {"sequence_hash": "x", "parent_instance": left}
     with pytest.raises(ValueError, match="incident links differ"):
         merge_instances(graph, [left, right, copy_id], left)
+
+
+def _chain_bubble():
+    graph = records_to_tocumg(
+        graph_id="chain_bubble",
+        colors=[{"color_id": "1", "namespace": "sample", "value": "taxon_2"}],
+        nodes=[
+            {"id": "S", "sequence": "ACGTACGT", "colors": [1], "coverage": 91.0},
+            {"id": "A", "sequence": "ATATATAT", "colors": [1], "coverage": 90.0},
+            {"id": "B", "sequence": "CGCGCGCG", "colors": [1], "coverage": 90.0},
+            {"id": "E", "sequence": "TGTGTGTG", "colors": [1], "coverage": 1.0},
+            {"id": "T", "sequence": "GGCCTTAA", "colors": [1], "coverage": 91.0},
+        ],
+        links=[
+            {"id": "eSA", "source": "S", "target": "A", "colors": [1], "coverage": 90.0},
+            {"id": "eAB", "source": "A", "target": "B", "colors": [1], "coverage": 90.0},
+            {"id": "eBT", "source": "B", "target": "T", "colors": [1], "coverage": 90.0},
+            {"id": "eSE", "source": "S", "target": "E", "colors": [1], "coverage": 1.0},
+            {"id": "eET", "source": "E", "target": "T", "colors": [1], "coverage": 1.0},
+        ],
+    )
+    for link in graph.cdbg.links:
+        link.overlap = 0
+    return graph
+
+
+@pytest.mark.mandatory
+def test_search_proposes_each_adjacent_merge_once(monkeypatch) -> None:
+    import bubbleblower.search as search
+
+    graph = _chain_bubble()
+    assert detect_bubbles(graph)
+    calls: list[str] = []
+    original = search.merge_adjacent
+
+    def counted(graph, link_id, **kwargs):
+        calls.append(link_id)
+        return original(graph, link_id, **kwargs)
+
+    monkeypatch.setattr(search, "merge_adjacent", counted)
+    greedy_search(graph, max_iterations=1, min_score_gain=-10, mode="coverage")
+    assert calls.count("eAB") == 1
+    bubble = detect_bubbles(graph)[0]
+    from bubbleblower.classify import LaunchDecision, classify_bubble
+    from bubbleblower.features import extract_features
+
+    decision = LaunchDecision(
+        bubble.bubble_id,
+        "merge",
+        classify_bubble(extract_features(graph, bubble), mode="coverage"),
+        "test",
+    )
+    left = graph.unitig_id_for_member("A")
+    right = graph.unitig_id_for_member("B")
+    calls.clear()
+    skipped = list(propose_edits(graph, bubble, decision=decision, skip_pairs={(left, right)}))
+    assert all(edit.reason != f"merge adjacent union {left} {right}" for _edited, edit in skipped)
+    assert "eAB" not in calls
+
+
+@pytest.mark.mandatory
+def test_failed_inplace_merge_leaves_the_graph_unchanged(monkeypatch) -> None:
+    from bubbleblower.graph import AssemblyGraph
+
+    graph = _adjacent_pair()
+    original = semantic_signature(graph)
+    unitig_order = [unitig.unitig_id for unitig in graph.cdbg.unitigs]
+    link_order = [link.link_id for link in graph.cdbg.links]
+    coverage_order = list(graph.node_coverage)
+    lineage_order = list(graph.lineage)
+    calls = {"n": 0}
+    real = AssemblyGraph.validate
+
+    def boom(self):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ValueError("forced validation failure")
+        return real(self)
+
+    monkeypatch.setattr(AssemblyGraph, "validate", boom)
+    with pytest.raises(ValueError, match="forced validation failure"):
+        merge_adjacent(graph, "eAB", copy_graph=False, union_colours=True)
+    monkeypatch.undo()
+    assert semantic_signature(graph) == original
+    assert [unitig.unitig_id for unitig in graph.cdbg.unitigs] == unitig_order
+    assert [link.link_id for link in graph.cdbg.links] == link_order
+    assert list(graph.node_coverage) == coverage_order
+    assert list(graph.lineage) == lineage_order

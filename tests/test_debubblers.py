@@ -197,3 +197,47 @@ def test_adjacent_same_colour_nodes_merge() -> None:
     compacted = compact_same_colour(graph)
     assert any(unitig.sequence == "ACGTACGTTTGGTTGG" for unitig in compacted.cdbg.unitigs)
     assert any(unitig.sequence == "GGCCAAGG" for unitig in compacted.cdbg.unitigs)
+
+
+def test_compact_same_colour_copies_the_graph_once(monkeypatch) -> None:
+    from bubbleblower.graph import AssemblyGraph
+
+    graph = records_to_tocumg(
+        graph_id="same_colour_chain",
+        colors=[{"color_id": "0", "namespace": "sample", "value": "taxon_1"}],
+        nodes=[
+            {"id": "A", "sequence": "ACGTACGT", "colors": [0], "coverage": 10.0},
+            {"id": "B", "sequence": "TTGGTTGG", "colors": [0], "coverage": 10.0},
+            {"id": "C", "sequence": "GGCCAAGG", "colors": [0], "coverage": 10.0},
+            {"id": "D", "sequence": "CCTTAACC", "colors": [0], "coverage": 10.0},
+        ],
+        links=[
+            {"id": "eAB", "source": "A", "target": "B", "colors": [0], "coverage": 10.0},
+            {"id": "eBC", "source": "B", "target": "C", "colors": [0], "coverage": 10.0},
+            {"id": "eCD", "source": "C", "target": "D", "colors": [0], "coverage": 10.0},
+        ],
+    )
+    for link in graph.cdbg.links:
+        link.overlap = 0
+    copies = {"n": 0}
+    original = AssemblyGraph.copy
+
+    def counted(self):
+        copies["n"] += 1
+        return original(self)
+
+    monkeypatch.setattr(AssemblyGraph, "copy", counted)
+    full_link_copies = {"n": 0}
+    original_deepcopy = __import__("copy").deepcopy
+    link_count = len(graph.cdbg.links)
+
+    def counted_deepcopy(value, memo=None):
+        if isinstance(value, list) and len(value) == link_count and value and hasattr(value[0], "link_id"):
+            full_link_copies["n"] += 1
+        return original_deepcopy(value) if memo is None else original_deepcopy(value, memo)
+
+    monkeypatch.setattr("bubbleblower.edits.copy.deepcopy", counted_deepcopy)
+    compacted = compact_same_colour(graph)
+    assert len(compacted.cdbg.unitigs) == 1
+    assert copies["n"] == 1
+    assert full_link_copies["n"] == 0

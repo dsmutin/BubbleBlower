@@ -389,7 +389,8 @@ def merge_adjacent(
     ``copy_graph`` is false when the caller already holds the only copy
     and can accept an in-place edit.
     """
-    updated = graph.copy()
+    updated = graph if not copy_graph else graph.copy()
+    seq_before = updated._seq
     link = updated.link(link_id)
     if link.overlap is None:
         raise ValueError(f"link {link_id} has no overlap")
@@ -535,6 +536,110 @@ def merge_adjacent(
         "annotations": _snapshot_annotations(updated),
     }
     coverage = (updated.node_coverage[link.source] + updated.node_coverage[link.target]) / 2.0
+    inplace_backup = None
+    if not copy_graph:
+        touched_links = [
+            item
+            for item in updated.cdbg.links
+            if item.source in touched or item.target in touched
+        ]
+        inplace_backup = {
+            "unitig_ids": [unitig.unitig_id for unitig in updated.cdbg.unitigs],
+            "unitigs": {unitig_id: copy.deepcopy(updated.unitig(unitig_id)) for unitig_id in touched},
+            "link_ids": [item.link_id for item in updated.cdbg.links],
+            "links": {item.link_id: copy.deepcopy(item) for item in touched_links},
+            "mapping": [
+                (index, copy.deepcopy(row))
+                for index, row in enumerate(updated.cdbg.mapping)
+                if row.unitig_id in touched
+            ],
+            "node_coverage": {unitig_id: updated.node_coverage[unitig_id] for unitig_id in touched},
+            "link_coverage": {
+                item.link_id: updated.link_coverage[item.link_id] for item in touched_links
+            },
+            "lineage": {unitig_id: dict(updated.lineage[unitig_id]) for unitig_id in touched},
+            "colour_weights": {
+                unitig_id: copy.deepcopy(updated.colour_weights[unitig_id])
+                for unitig_id in touched
+                if unitig_id in updated.colour_weights
+            },
+            "node_coverage_order": list(updated.node_coverage),
+            "link_coverage_order": list(updated.link_coverage),
+            "lineage_order": list(updated.lineage),
+            "colour_weights_order": list(updated.colour_weights),
+            "annotations": _snapshot_annotations(updated) if getattr(updated.cdbg, "annotations", None) else None,
+        }
+    try:
+        edit = _apply_adjacent_merge(
+            updated,
+            link=link,
+            link_id=link_id,
+            touched=touched,
+            joined=joined,
+            joined_colours=joined_colours,
+            coverage=coverage,
+            union_colours=union_colours,
+            snapshot=snapshot,
+        )
+    except Exception:
+        if inplace_backup is not None:
+            _restore_inplace_merge(updated, inplace_backup)
+            updated._seq = seq_before
+        raise
+    return updated, edit
+
+
+def _restore_inplace_merge(graph: AssemblyGraph, backup: dict) -> None:
+    """Put an in-place adjacent merge back in the original record order."""
+    restored = {unitig.unitig_id: unitig for unitig in graph.cdbg.unitigs}
+    restored.update(backup["unitigs"])
+    graph.cdbg.unitigs = [restored[unitig_id] for unitig_id in backup["unitig_ids"]]
+    present = {link.link_id: link for link in graph.cdbg.links}
+    present.update(backup["links"])
+    graph.cdbg.links = [present[link_id] for link_id in backup["link_ids"]]
+    original_ids = set(backup["unitig_ids"])
+    mapping = [
+        row
+        for row in graph.cdbg.mapping
+        if row.unitig_id in original_ids and row.unitig_id not in backup["unitigs"]
+    ]
+    for index, row in backup["mapping"]:
+        mapping.insert(index, row)
+    graph.cdbg.mapping = mapping
+    if backup["annotations"] is not None:
+        graph.cdbg.annotations = backup["annotations"]
+    graph.node_coverage = _ordered_restore(
+        graph.node_coverage, backup["node_coverage"], backup["node_coverage_order"]
+    )
+    graph.link_coverage = _ordered_restore(
+        graph.link_coverage, backup["link_coverage"], backup["link_coverage_order"]
+    )
+    graph.lineage = _ordered_restore(graph.lineage, backup["lineage"], backup["lineage_order"])
+    graph.colour_weights = _ordered_restore(
+        graph.colour_weights, backup["colour_weights"], backup["colour_weights_order"]
+    )
+
+
+def _ordered_restore(current: dict, restored: dict, order: list[str]) -> dict:
+    """Rebuild ``current`` in ``order``, preferring values from ``restored``."""
+    merged = dict(current)
+    merged.update(restored)
+    return {key: merged[key] for key in order if key in merged}
+
+
+def _apply_adjacent_merge(
+    updated: AssemblyGraph,
+    *,
+    link,
+    link_id: str,
+    touched: set[str],
+    joined: str,
+    joined_colours: list[int],
+    coverage: float,
+    union_colours: bool,
+    snapshot: dict,
+) -> Edit:
+    """Mutate ``updated`` into the adjacent merge and return the edit record."""
     new_id = _add_unitig(
         updated,
         sequence=joined,
@@ -565,14 +670,6 @@ def merge_adjacent(
     for unitig_id in touched:
         _drop_unitig(updated, unitig_id)
     _retarget_annotations(updated, touched, new_id, prefer=link.source)
-    _require_link_overlaps(
-        updated,
-        {
-            item.link_id
-            for item in updated.cdbg.links
-            if item.source == new_id or item.target == new_id
-        },
-    )
     edit = Edit(
         edit_id=_remember(updated, "merge"),
         edit_type="merge",
@@ -585,18 +682,16 @@ def merge_adjacent(
         ),
         payload=snapshot,
     )
+    _require_link_overlaps(
+        updated,
+        {
+            item.link_id
+            for item in updated.cdbg.links
+            if item.source == new_id or item.target == new_id
+        },
+    )
     updated.validate()
-    if not copy_graph:
-        graph.cdbg = updated.cdbg
-        graph.node_coverage = updated.node_coverage
-        graph.link_coverage = updated.link_coverage
-        graph.lineage = updated.lineage
-        graph.read_support = updated.read_support
-        graph.colour_weights = updated.colour_weights
-        graph.coverage_source = updated.coverage_source
-        graph._seq = updated._seq
-        return graph, edit
-    return updated, edit
+    return edit
 
 
 def _oriented_sequence(sequence: str, strand: str) -> str:
