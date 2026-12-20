@@ -263,6 +263,7 @@ def resolve_debubbler(
     skipped: set[str] = set()
     limit = max_edits if max_edits is not None else max(8, len(detect_bubbles(current)) * 3)
     edits = 0
+    cuts = 0
     for _ in range(max(1, limit)):
         if max_edits is not None and edits >= max_edits:
             break
@@ -291,6 +292,29 @@ def resolve_debubbler(
                 acted = True
                 break
             skipped.add(bubble.bubble_id)
+        if not acted:
+            from bubbleblower.search import propose_debranch
+
+            from bubbleblower.score import score_graph
+
+            if set(current.link_coverage) != {link.link_id for link in current.cdbg.links}:
+                break
+            if set(current.node_coverage) != {unitig.unitig_id for unitig in current.cdbg.unitigs}:
+                break
+            proposed = list(propose_debranch(current, accepted=cuts))
+            if not proposed:
+                break
+            before_score = score_graph(current)
+            before = before_score.total
+            for edited, _edit in proposed:
+                from bubbleblower.search import _score_debranch
+
+                if _score_debranch(before_score.colour, edited, _edit, 1, [], current).total > before:
+                    current = edited
+                    edits += 1
+                    cuts += 1
+                    acted = True
+                    break
         if not acted:
             break
     if not compact:

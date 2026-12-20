@@ -35,6 +35,7 @@ class Score:
     n_instances: int
     colour: float = 0.0
     read_support: float = 0.0
+    cut: float = 0.0
 
 
 def _means(values: list[float], k: int) -> list[float]:

@@ -1,4 +1,4 @@
-"""Reversible graph edits: pop, duplicate, split, merge.
+"""Reversible graph edits: pop, duplicate, split, merge, debranch.
 
 Each edit returns a new graph. The input graph is not mutated.
 Inverse edits restore sequence, topology, colours, coverage, and provenance.
@@ -358,8 +358,16 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
         for link_id in collapsed
         if link_id not in incident_ids
     }
+    inherited = [target]
+    for unitig_id in ids:
+        inherited.append(unitig_id)
+        inherited.extend(updated.lineage.get(unitig_id, {}).get("parent_instances", []))
+        parent = updated.lineage.get(unitig_id, {}).get("parent_instance")
+        if parent:
+            inherited.append(parent)
     for unitig_id in others:
         _drop_unitig(updated, unitig_id)
+    updated.lineage[target]["parent_instances"] = list(dict.fromkeys(inherited))
     _retarget_annotations(updated, set(others), target, prefer=target)
     edit = Edit(
         edit_id=_remember(updated, "merge"),
@@ -667,8 +675,16 @@ def _apply_adjacent_merge(
     updated.cdbg.links = [item for item in updated.cdbg.links if item.link_id not in drop_ids]
     for drop_id in drop_ids:
         updated.link_coverage.pop(drop_id, None)
+    inherited = []
+    for unitig_id in touched:
+        inherited.append(unitig_id)
+        inherited.extend(updated.lineage.get(unitig_id, {}).get("parent_instances", []))
+        parent = updated.lineage.get(unitig_id, {}).get("parent_instance")
+        if parent:
+            inherited.append(parent)
     for unitig_id in touched:
         _drop_unitig(updated, unitig_id)
+    updated.lineage[new_id]["parent_instances"] = list(dict.fromkeys(inherited))
     _retarget_annotations(updated, touched, new_id, prefer=link.source)
     edit = Edit(
         edit_id=_remember(updated, "merge"),
@@ -858,6 +874,11 @@ def split_instance(
             coverage=parent_coverage * weight / weight_total,
             parent=instance_id,
         )
+        inherited = [instance_id, *updated.lineage.get(instance_id, {}).get("parent_instances", [])]
+        parent_id = updated.lineage.get(instance_id, {}).get("parent_instance")
+        if parent_id:
+            inherited.append(parent_id)
+        updated.lineage[new_id]["parent_instances"] = list(dict.fromkeys(inherited))
         if part_weights is not None:
             updated.colour_weights[new_id] = dict(part_weights)
         elif inherited_weights is not None and colour_masks is None:
@@ -936,6 +957,86 @@ def restore_split(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     return updated
 
 
+def _cut_twins(graph: AssemblyGraph, link_id: str) -> tuple[str, ...]:
+    """Return ``link_id`` and its unique reverse-complement twin, when the graph stores one."""
+    link = graph.link(link_id)
+    want = (link.target, link.source, _twin_orientation(link.orientation))
+    matches = [
+        other.link_id
+        for other in graph.cdbg.links
+        if other.link_id != link_id
+        and (other.source, other.target, normalize_orientation(other.orientation)) == want
+        and other.overlap == link.overlap
+    ]
+    if len(matches) > 1:
+        raise ValueError(f"link {link_id} has more than one reverse twin")
+    if matches:
+        reverse = graph.link(matches[0])
+        claimants = [
+            other.link_id
+            for other in graph.cdbg.links
+            if other.link_id != matches[0]
+            and (other.source, other.target, normalize_orientation(other.orientation))
+            == (reverse.target, reverse.source, _twin_orientation(reverse.orientation))
+            and other.overlap == reverse.overlap
+        ]
+        if claimants != [link_id]:
+            raise ValueError(f"link {link_id} does not have a unique reverse twin")
+    return (link_id, *matches)
+
+
+def cut_link(graph: AssemblyGraph, link_id: str, *, reason: str) -> tuple[AssemblyGraph, Edit]:
+    """Remove one link and its reverse-complement twin. Both unitigs stay.
+
+    Unitig colours and coverage do not change. ``reason`` records the candidate
+    signals that allowed the cut.
+    """
+    updated = graph.copy()
+    removed = _cut_twins(updated, link_id)
+    payload = {
+        "links": [copy.deepcopy(updated.link(item)) for item in removed],
+        "link_coverage": {item: updated.link_coverage[item] for item in removed},
+        "link_ids": [link.link_id for link in updated.cdbg.links],
+        "endpoint_sequences": {
+            updated.link(link_id).source: updated.unitig(updated.link(link_id).source).sequence,
+            updated.link(link_id).target: updated.unitig(updated.link(link_id).target).sequence,
+        },
+        "annotations": _snapshot_annotations(updated),
+    }
+    drop = set(removed)
+    updated.cdbg.links = [link for link in updated.cdbg.links if link.link_id not in drop]
+    for item in removed:
+        updated.link_coverage.pop(item, None)
+    _retarget_annotations(updated, set(), None)
+    edit = Edit(
+        edit_id=_remember(updated, "debranch"),
+        edit_type="debranch",
+        source_ids=removed,
+        target_ids=(),
+        reason=reason,
+        payload=payload,
+    )
+    updated.validate()
+    return updated, edit
+
+
+def restore_debranch(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
+    """Put back the link and twin removed by ``cut_link``."""
+    if edit.edit_type != "debranch":
+        raise ValueError(edit.edit_type)
+    updated = graph.copy()
+    restored = {link.link_id: link for link in updated.cdbg.links}
+    for link in edit.payload["links"]:
+        restored[link.link_id] = copy.deepcopy(link)
+    order = edit.payload.get("link_ids", [link.link_id for link in updated.cdbg.links])
+    updated.cdbg.links = [restored[link_id] for link_id in order if link_id in restored]
+    updated.link_coverage.update(edit.payload["link_coverage"])
+    if "annotations" in edit.payload:
+        updated.cdbg.annotations = copy.deepcopy(edit.payload["annotations"])
+    updated.validate()
+    return updated
+
+
 def revert(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     """Apply the inverse edit."""
     if edit.edit_type == "pop":
@@ -947,6 +1048,8 @@ def revert(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
         return restore_split(graph, edit)
     if edit.edit_type == "merge":
         return _restore_merge(graph, edit)
+    if edit.edit_type == "debranch":
+        return restore_debranch(graph, edit)
     raise ValueError(edit.edit_type)
 
 

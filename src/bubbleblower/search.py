@@ -15,9 +15,9 @@ from dataclasses import dataclass, field, replace
 
 from bubbleblower.classify import LaunchDecision, Posterior, choose_launch_action, classify_bubble
 from bubbleblower.detect import Bubble, detect_bubbles
-from bubbleblower.edits import Edit, merge_adjacent, merge_instances, pop_branch, split_instance
+from bubbleblower.edits import Edit, cut_link, merge_adjacent, merge_instances, pop_branch, split_instance
 from bubbleblower.features import extract_features
-from bubbleblower.graph import AssemblyGraph
+from bubbleblower.graph import AssemblyGraph, normalize_orientation
 from bubbleblower.score import Score, score_graph
 
 # Soft weight: classifier informs the optimiser, it does not pop.
@@ -49,6 +49,7 @@ class SearchResult:
     bubbles: list[Bubble] = field(default_factory=list)
     posteriors: list[Posterior] = field(default_factory=list)
     launch_decisions: list[LaunchDecision] = field(default_factory=list)
+    debranch: dict = field(default_factory=dict)
 
 
 def _branch_coverage(graph: AssemblyGraph, bubble: Bubble, index: int) -> float:
@@ -321,6 +322,309 @@ def _stamp_parents(bubbles: list[Bubble], parent_id: str | None) -> list[Bubble]
     return stamped
 
 
+_DEBRANCH_FRACTION = 0.05
+_DEBRANCH_PENALTY = 0.25
+_DEBRANCH_NAMESPACES = ("sample", "accession")
+
+
+def debranch_reason(
+    graph: AssemblyGraph,
+    link_id: str,
+    *,
+    coverage_fraction: float = _DEBRANCH_FRACTION,
+    links: dict | None = None,
+    unitigs: dict | None = None,
+    incident: dict | None = None,
+    twins: dict | None = None,
+) -> str | None:
+    """Return the cut reason when ``link_id`` is a debranch candidate.
+
+    The colour check runs only for the ``sample`` namespace. A candidate also
+    needs link coverage below ``coverage_fraction`` of the lower endpoint
+    coverage. A cut that would leave a covered unitig with no links is refused.
+    Categorical colours on both unitigs stay unchanged. Proportional namespaces
+    are not defined yet (CAM1-110); the default is to leave endpoint values alone.
+    """
+    link_map = links if links is not None else {item.link_id: item for item in graph.cdbg.links}
+    unitig_map = unitigs if unitigs is not None else {item.unitig_id: item for item in graph.cdbg.unitigs}
+    link = link_map[link_id]
+    sample_ids = {
+        int(row["color_id"])
+        for row in (graph.cdbg.colors or [])
+        if row.get("namespace") in _DEBRANCH_NAMESPACES
+    }
+    if not sample_ids:
+        return None
+    link_colours = {int(color) for color in link.color_ids if int(color) in sample_ids}
+    source_colours = {int(color) for color in unitig_map[link.source].color_ids if int(color) in sample_ids}
+    target_colours = {int(color) for color in unitig_map[link.target].color_ids if int(color) in sample_ids}
+    unsupported = not link_colours or (
+        link_colours.isdisjoint(source_colours) and link_colours.isdisjoint(target_colours)
+    )
+    if not unsupported:
+        return None
+    if not math.isfinite(coverage_fraction) or coverage_fraction < 0:
+        return None
+    coverage = graph.link_coverage[link_id]
+    source_coverage = graph.node_coverage[link.source]
+    target_coverage = graph.node_coverage[link.target]
+    if not all(math.isfinite(value) for value in (coverage, source_coverage, target_coverage)):
+        return None
+    floor = coverage_fraction * min(source_coverage, target_coverage)
+    if coverage >= floor:
+        return None
+    if twins is not None:
+        twin_id = twins.get(link_id)
+        if twin_id == "":
+            return None
+        removed = {link_id} if twin_id is None else {link_id, twin_id}
+    else:
+        from bubbleblower.edits import _cut_twins
+
+        try:
+            removed = set(_cut_twins(graph, link_id))
+        except ValueError:
+            return None
+    for twin_id in removed:
+        twin_coverage = graph.link_coverage.get(twin_id)
+        if twin_coverage is None or not math.isfinite(twin_coverage) or twin_coverage >= floor:
+            return None
+        if twin_id != link_id:
+            twin = link_map[twin_id]
+            twin_colours = {int(color) for color in twin.color_ids if int(color) in sample_ids}
+            twin_source = {
+                int(color) for color in unitig_map[twin.source].color_ids if int(color) in sample_ids
+            }
+            twin_target = {
+                int(color) for color in unitig_map[twin.target].color_ids if int(color) in sample_ids
+            }
+            if twin_colours and not (
+                twin_colours.isdisjoint(twin_source) and twin_colours.isdisjoint(twin_target)
+            ):
+                return None
+    incident_map = incident
+    if incident_map is None:
+        incident_map = {}
+        for item in link_map.values():
+            incident_map.setdefault(item.source, set()).add(item.link_id)
+            incident_map.setdefault(item.target, set()).add(item.link_id)
+    for unitig_id in (link.source, link.target):
+        if graph.node_coverage[unitig_id] <= 0:
+            continue
+        incident_ids = incident_map.get(unitig_id, set())
+        if len(incident_ids) > len(removed):
+            continue
+        if not any(item_id not in removed for item_id in incident_ids):
+            return None
+    twin_note = ""
+    for twin_id in sorted(removed):
+        if twin_id == link_id:
+            continue
+        twin = link_map[twin_id]
+        twin_note = (
+            f" twin={twin_id} twin_coverage={graph.link_coverage[twin_id]:.17g} "
+            f"twin_colours={sorted(int(color) for color in twin.color_ids if int(color) in sample_ids)}"
+        )
+    return (
+        f"debranch {link_id} coverage={coverage:.17g} floor={floor:.17g} "
+        f"link_colours={sorted(link_colours)} source_colours={sorted(source_colours)} "
+        f"target_colours={sorted(target_colours)} namespace=sample|accession "
+        f"colour_rule=empty_or_disjoint bridge_rule=keep_covered_unitig_linked{twin_note}"
+    )
+
+
+def _with_twins_for_cut(graph: AssemblyGraph, link_id: str) -> tuple[str, ...]:
+    from bubbleblower.edits import _with_twins
+
+    return _with_twins(graph, (link_id,))
+
+
+def propose_debranch(
+    graph: AssemblyGraph,
+    *,
+    coverage_fraction: float = _DEBRANCH_FRACTION,
+    limit: int = 1,
+    accepted: int = 0,
+    deadline: float | None = None,
+):
+    """Yield rare link cuts. ``limit`` is the maximum cuts in one run."""
+    if accepted >= limit:
+        return
+    if not any(row.get("namespace") in _DEBRANCH_NAMESPACES for row in (graph.cdbg.colors or [])):
+        return
+    seen: set[str] = set()
+    link_map = {item.link_id: item for item in graph.cdbg.links}
+    unitig_map = {item.unitig_id: item for item in graph.cdbg.unitigs}
+    incident: dict[str, set[str]] = {}
+    reverse: dict[tuple[str, str, str], set[str]] = {}
+    for item in graph.cdbg.links:
+        incident.setdefault(item.source, set()).add(item.link_id)
+        incident.setdefault(item.target, set()).add(item.link_id)
+        reverse.setdefault(
+            (item.source, item.target, normalize_orientation(item.orientation), item.overlap),
+            set(),
+        ).add(item.link_id)
+    from bubbleblower.edits import _twin_orientation
+
+    twins: dict[str, str | None] = {}
+    claimant_counts = {
+        key: len(ids) for key, ids in reverse.items()
+    }
+    for item in graph.cdbg.links:
+        want = (item.target, item.source, _twin_orientation(item.orientation), item.overlap)
+        bucket = reverse.get(want, set())
+        if item.link_id in bucket:
+            match_count = len(bucket) - 1
+        else:
+            match_count = len(bucket)
+        if match_count != 1:
+            twins[item.link_id] = "" if match_count else None
+            continue
+        matches = [next(link_id for link_id in bucket if link_id != item.link_id)]
+        reverse_link = link_map[matches[0]]
+        forward_key = (
+            reverse_link.target,
+            reverse_link.source,
+            _twin_orientation(reverse_link.orientation),
+            reverse_link.overlap,
+        )
+        claimant_count = claimant_counts.get(forward_key, 0)
+        if reverse_link.link_id in reverse.get(forward_key, set()):
+            claimant_count -= 1
+        twins[item.link_id] = matches[0] if claimant_count == 1 else ""
+    for link in graph.cdbg.links:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        if link.link_id in seen:
+            continue
+        reason = debranch_reason(
+            graph,
+            link.link_id,
+            coverage_fraction=coverage_fraction,
+            links=link_map,
+            unitigs=unitig_map,
+            incident=incident,
+            twins=twins,
+        )
+        if reason is None:
+            continue
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        try:
+            edited, edit = cut_link(graph, link.link_id, reason=reason)
+        except ValueError:
+            continue
+        seen.update(edit.source_ids)
+        edit.payload["stranded_before"] = [list(pair) for pair in sorted(_stranded_pairs(graph, edit))]
+        yield edited, edit
+
+
+def _score_with_cut(score: Score, cuts: int) -> Score:
+    penalty = -_DEBRANCH_PENALTY * cuts
+    return replace(score, cut=penalty, total=score.total + penalty)
+
+
+def _stranded_pairs(graph: AssemblyGraph, edit: Edit) -> set[tuple[str, int]]:
+    """Return surviving unitig and colour pairs left stranded by one cut."""
+    endpoints = set()
+    for link in edit.payload["links"]:
+        endpoints.add(link.source)
+        endpoints.add(link.target)
+    unitigs = {unitig.unitig_id: unitig for unitig in graph.cdbg.unitigs}
+    resolved: list[str] = []
+    for unitig_id in endpoints:
+        if unitig_id in unitigs:
+            resolved.append(unitig_id)
+            continue
+        for current_id in unitigs:
+            pending = [graph.lineage.get(current_id, {}).get("parent_instance")]
+            pending.extend(graph.lineage.get(current_id, {}).get("parent_instances", []))
+            seen_parents = set()
+            found = False
+            while pending:
+                parent = pending.pop()
+                if not parent or parent in seen_parents:
+                    continue
+                if parent == unitig_id:
+                    found = True
+                    break
+                seen_parents.add(parent)
+                pending.append(graph.lineage.get(parent, {}).get("parent_instance"))
+                pending.extend(graph.lineage.get(parent, {}).get("parent_instances", []))
+            if found:
+                resolved.append(current_id)
+    incident: dict[str, set[int]] = {}
+    for link in graph.cdbg.links:
+        incident.setdefault(link.source, set()).update(link.color_ids)
+        incident.setdefault(link.target, set()).update(link.color_ids)
+    pairs: set[tuple[str, int]] = set()
+    for unitig_id in resolved:
+        if unitig_id not in unitigs:
+            continue
+        missing = set(unitigs[unitig_id].color_ids) - incident.get(unitig_id, set())
+        for colour in missing:
+            pairs.add((unitig_id, int(colour)))
+    return pairs
+
+
+def _stranded_penalty(graph: AssemblyGraph, edit: Edit) -> float:
+    """Penalty for endpoint colours that no remaining incident link carries."""
+    return sum(graph.node_coverage[unitig_id] for unitig_id, _colour in _stranded_pairs(graph, edit))
+
+
+def _path_stranded(graph: AssemblyGraph, edits: list[Edit]) -> float:
+    pairs: set[tuple[str, int]] = set()
+    for edit in edits:
+        if edit.edit_type == "debranch":
+            before = set()
+            for unitig_id, colour in edit.payload.get("stranded_before", []):
+                for current_id, current_colour in _stranded_pairs(graph, edit):
+                    if int(current_colour) != int(colour):
+                        continue
+                    if current_id == unitig_id or unitig_id in graph.lineage.get(current_id, {}).get(
+                        "parent_instances", []
+                    ):
+                        before.add((current_id, int(colour)))
+            pairs.update(_stranded_pairs(graph, edit) - before)
+    return sum(graph.node_coverage[unitig_id] for unitig_id, _colour in pairs)
+
+
+def _apply_stranded(score: Score, stranded: float) -> Score:
+    if not stranded:
+        return score
+    return replace(score, colour=score.colour - stranded, total=score.total - stranded)
+
+
+def _apply_colour_debt(score: Score, debt: float) -> Score:
+    """Keep a cut from reclaiming colour credit that the cut itself withheld."""
+    if not debt:
+        return score
+    return replace(score, colour=score.colour - debt, total=score.total - debt)
+
+
+def _score_debranch(
+    before_colour: float,
+    graph: AssemblyGraph,
+    edit: Edit,
+    cuts: int,
+    prior_edits: list[Edit],
+    before: AssemblyGraph | None = None,
+    colour_debt: float = 0.0,
+) -> Score:
+    """Score a cut. Colour cannot improve merely because an empty end is skipped."""
+    scored = score_graph(graph)
+    baseline = before if before is not None else graph
+    previous = _stranded_pairs(baseline, edit)
+    for prior in prior_edits:
+        if prior.edit_type == "debranch":
+            previous.update(_stranded_pairs(baseline, prior))
+    new_pairs = _stranded_pairs(graph, edit) - previous
+    stranded = sum(graph.node_coverage[unitig_id] for unitig_id, _colour in new_pairs)
+    colour = min(scored.colour - colour_debt, before_colour) - stranded
+    adjusted = replace(scored, colour=colour, total=scored.total - scored.colour + colour)
+    return _score_with_cut(adjusted, cuts)
+
+
 def _deadline(max_runtime_s: float | None, started: float) -> bool:
     if max_runtime_s is None:
         return False
@@ -345,6 +649,8 @@ def greedy_search(
     mode: str = "coverage",
     max_runtime_s: float | None = 90.0,
     frames: list[AssemblyGraph] | None = None,
+    max_debranch: int = 1,
+    debranch_fraction: float = _DEBRANCH_FRACTION,
 ) -> SearchResult:
     """Accept the single best improving edit at each iteration.
 
@@ -355,11 +661,25 @@ def greedy_search(
     current = graph.copy()
     result = SearchResult(graph=current)
     result.scores.append(score_graph(current))
+    if not math.isfinite(debranch_fraction) or debranch_fraction < 0:
+        raise ValueError("debranch_fraction must be a finite non-negative number")
+    if not isinstance(max_debranch, int) or isinstance(max_debranch, bool) or max_debranch < 0:
+        raise ValueError("max_debranch must be a non-negative integer")
+    result.debranch = {
+        "coverage_fraction": debranch_fraction,
+        "max_cuts": max_debranch,
+        "colour_namespace": "sample|accession",
+        "penalty": _DEBRANCH_PENALTY,
+        "colour_rule": "sample link colours empty or disjoint from both endpoint sample colours",
+        "bridge_rule": "refuse a cut that leaves a covered unitig with no links",
+    }
     if frames is not None:
         frames.append(current.copy())
     stalled = 0
     state_id = 0
     expanded_current: AssemblyGraph | None = None
+    cuts = 0
+    colour_debt = 0.0
     for iteration in range(max_iterations):
         if _deadline(max_runtime_s, started):
             break
@@ -412,6 +732,9 @@ def greedy_search(
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
                 scored = score_graph(candidate)
+                if cuts:
+                    scored = _apply_colour_debt(scored, colour_debt)
+                    scored = _score_with_cut(scored, cuts)
                 if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
                     complete = False
                     break
@@ -426,8 +749,6 @@ def greedy_search(
                     best_score = scored
             if not complete:
                 break
-        if not scored_any and not _free_merges_allowed(decisions):
-            break
         if complete and _free_merges_allowed(decisions) and (
             max_runtime_s is None or time.monotonic() < started + max_runtime_s
         ):
@@ -443,6 +764,9 @@ def greedy_search(
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
                 scored = score_graph(candidate)
+                if cuts:
+                    scored = _apply_colour_debt(scored, colour_debt)
+                    scored = _score_with_cut(scored, cuts)
                 if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
                     complete = False
                     break
@@ -452,6 +776,34 @@ def greedy_search(
                 delta = raw + _edit_adjust(edit, None, None)
                 if delta > best_delta:
                     best_delta = delta
+                    best_graph = candidate
+                    best_edit = edit
+                    best_score = scored
+        if complete and cuts < max_debranch:
+            for candidate, edit in propose_debranch(
+                current,
+                coverage_fraction=debranch_fraction,
+                limit=max_debranch,
+                accepted=cuts,
+                deadline=None if max_runtime_s is None else started + max_runtime_s,
+            ):
+                if len(candidate.cdbg.unitigs) > max_instances:
+                    continue
+                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                    complete = False
+                    break
+                scored_any = True
+                scored = _score_debranch(
+                    base.colour, candidate, edit, cuts + 1, result.edits, current, colour_debt
+                )
+                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                    complete = False
+                    break
+                raw = scored.total - base.total
+                if raw <= min_score_gain:
+                    continue
+                if scored.total - base.total > best_delta:
+                    best_delta = scored.total - base.total
                     best_graph = candidate
                     best_edit = edit
                     best_score = scored
@@ -476,6 +828,9 @@ def greedy_search(
         if best_edit is not None:
             result.edits.append(best_edit)
             result.bubbles = _stamp_parents(detect_bubbles(best_graph), best_edit.bubble_id)
+            if best_edit.edit_type == "debranch":
+                cuts += 1
+                colour_debt = score_graph(best_graph).colour - best_score.colour
         result.scores.append(best_score)
         current = best_graph
         result.graph = current
@@ -494,6 +849,8 @@ def beam_search(
     max_instances: int = 500,
     mode: str = "coverage",
     max_runtime_s: float | None = 90.0,
+    max_debranch: int = 1,
+    debranch_fraction: float = _DEBRANCH_FRACTION,
 ) -> SearchResult:
     """Keep the top ``beam_width`` graphs at each iteration."""
     if beam_width < 1:
@@ -506,7 +863,21 @@ def beam_search(
     beam: list[tuple[int, int, AssemblyGraph, list[Edit], list[Score]]] = [
         (0, 0, start, [], [start_score])
     ]
+    beam_steps: dict[int, list[SearchStep]] = {0: []}
+    colour_debts: dict[int, float] = {0: 0.0}
     result = SearchResult(graph=start, scores=[start_score])
+    if not math.isfinite(debranch_fraction) or debranch_fraction < 0:
+        raise ValueError("debranch_fraction must be a finite non-negative number")
+    if not isinstance(max_debranch, int) or isinstance(max_debranch, bool) or max_debranch < 0:
+        raise ValueError("max_debranch must be a non-negative integer")
+    result.debranch = {
+        "coverage_fraction": debranch_fraction,
+        "max_cuts": max_debranch,
+        "colour_namespace": "sample|accession",
+        "penalty": _DEBRANCH_PENALTY,
+        "colour_rule": "sample link colours empty or disjoint from both endpoint sample colours",
+        "bridge_rule": "refuse a cut that leaves a covered unitig with no links",
+    }
     bubbles = detect_bubbles(start)
     start_posteriors = _classify_map(start, bubbles, mode)
     result.bubbles = bubbles
@@ -547,6 +918,11 @@ def beam_search(
                         if len(candidate.cdbg.unitigs) > max_instances:
                             continue
                         scored = score_graph(candidate)
+                        if any(item.edit_type == "debranch" for item in edits):
+                            scored = _apply_colour_debt(scored, colour_debts.get(state_id, 0.0))
+                            scored = _score_with_cut(
+                                scored, sum(1 for item in edits if item.edit_type == "debranch")
+                            )
                         if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
                             break
                         raw = scored.total - base.total
@@ -560,6 +936,11 @@ def beam_search(
                         )
                         pool.append(row)
                         kept_children.append(row)
+                        beam_steps[child] = [
+                            *beam_steps.get(state_id, []),
+                            SearchStep(iteration, edit, base.total, scored.total, True, child, state_id),
+                        ]
+                        colour_debts[child] = colour_debts.get(state_id, 0.0)
                 if _free_merges_allowed(decisions):
                     for candidate, edit in propose_adjacent_merges(
                         state,
@@ -572,6 +953,11 @@ def beam_search(
                         if len(candidate.cdbg.unitigs) > max_instances:
                             continue
                         scored = score_graph(candidate)
+                        if any(item.edit_type == "debranch" for item in edits):
+                            scored = _apply_colour_debt(scored, colour_debts.get(state_id, 0.0))
+                            scored = _score_with_cut(
+                                scored, sum(1 for item in edits if item.edit_type == "debranch")
+                            )
                         if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
                             break
                         raw = scored.total - base.total
@@ -585,6 +971,43 @@ def beam_search(
                         )
                         pool.append(row)
                         kept_children.append(row)
+                        beam_steps[child] = [
+                            *beam_steps.get(state_id, []),
+                            SearchStep(iteration, edit, base.total, scored.total, True, child, state_id),
+                        ]
+                        colour_debts[child] = colour_debts.get(state_id, 0.0)
+                cuts = sum(1 for item in edits if item.edit_type == "debranch")
+                for candidate, edit in propose_debranch(
+                    state,
+                    coverage_fraction=debranch_fraction,
+                    limit=max_debranch,
+                    accepted=cuts,
+                    deadline=None if max_runtime_s is None else started + max_runtime_s,
+                ):
+                    if len(candidate.cdbg.unitigs) > max_instances:
+                        continue
+                    if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                        break
+                    scored = _score_debranch(
+                        base.colour, candidate, edit, cuts + 1, edits, state, colour_debts.get(state_id, 0.0)
+                    )
+                    if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                        break
+                    raw = scored.total - base.total
+                    if raw <= min_score_gain:
+                        continue
+                    child = next_state
+                    next_state += 1
+                    row = (
+                        scored.total, child, state_id, candidate, [*edits, edit], [*scores, scored], edit
+                    )
+                    pool.append(row)
+                    kept_children.append(row)
+                    beam_steps[child] = [
+                        *beam_steps.get(state_id, []),
+                        SearchStep(iteration, edit, base.total, scored.total, True, child, state_id),
+                    ]
+                    colour_debts[child] = score_graph(candidate).colour - scored.colour
                 proposal_cache[id(state)] = (state, kept_children, [])
             else:
                 if max_runtime_s is None or time.monotonic() < started + max_runtime_s:
@@ -601,17 +1024,7 @@ def beam_search(
         result.graph = best_graph
         result.edits = best_edits
         result.scores = best_scores
-        result.steps.append(
-            SearchStep(
-                iteration,
-                best_edits[-1] if best_edits else None,
-                result.scores[0].total,
-                best_scores[-1].total,
-                improved,
-                best_id,
-                best_parent,
-            )
-        )
+        result.steps = list(beam_steps.get(best_id, []))
         if best_edits:
             result.bubbles = _stamp_parents(detect_bubbles(best_graph), best_edits[-1].bubble_id)
         beam = [(item[1], item[2], item[3], item[4], item[5]) for item in chosen]
@@ -634,6 +1047,8 @@ def mcmc_search(
     max_instances: int = 500,
     mode: str = "coverage",
     max_runtime_s: float | None = 90.0,
+    max_debranch: int = 1,
+    debranch_fraction: float = _DEBRANCH_FRACTION,
 ) -> SearchResult:
     """Metropolis chain. The returned graph is the best scoring state seen."""
     started = time.monotonic()
@@ -641,6 +1056,18 @@ def mcmc_search(
     current = graph.copy()
     current_score = score_graph(current)
     result = SearchResult(graph=current.copy(), scores=[current_score])
+    if not math.isfinite(debranch_fraction) or debranch_fraction < 0:
+        raise ValueError("debranch_fraction must be a finite non-negative number")
+    if not isinstance(max_debranch, int) or isinstance(max_debranch, bool) or max_debranch < 0:
+        raise ValueError("max_debranch must be a non-negative integer")
+    result.debranch = {
+        "coverage_fraction": debranch_fraction,
+        "max_cuts": max_debranch,
+        "colour_namespace": "sample|accession",
+        "penalty": _DEBRANCH_PENALTY,
+        "colour_rule": "sample link colours empty or disjoint from both endpoint sample colours",
+        "bridge_rule": "refuse a cut that leaves a covered unitig with no links",
+    }
     result.bubbles = detect_bubbles(current)
     start_posteriors = _classify_map(current, result.bubbles, mode)
     result.posteriors = list(start_posteriors.values())
@@ -650,6 +1077,7 @@ def mcmc_search(
     best_edits: list[Edit] = []
     accepted_edits: list[Edit] = []
     state_id = 0
+    colour_debt = 0.0
     proposal_cache: dict[int, tuple[AssemblyGraph, list]] = {}
     for iteration in range(n_steps):
         if _deadline(max_runtime_s, started):
@@ -659,7 +1087,7 @@ def mcmc_search(
         decisions = _launch_map(current, bubbles, posteriors, mode)
         cached = _cached_proposals(proposal_cache, current)
         if cached is not None:
-            proposals = cached[1]
+            proposals = list(cached[1])
         else:
             proposals = []
             complete = True
@@ -692,7 +1120,17 @@ def mcmc_search(
                     if len(candidate.cdbg.unitigs) <= max_instances:
                         proposals.append((candidate, edit, None, None))
             if complete and (max_runtime_s is None or time.monotonic() < started + max_runtime_s):
-                proposal_cache[id(current)] = (current, proposals)
+                proposal_cache[id(current)] = (current, list(proposals))
+        cuts = sum(1 for item in accepted_edits if item.edit_type == "debranch")
+        for candidate, edit in propose_debranch(
+            current,
+            coverage_fraction=debranch_fraction,
+            limit=max_debranch,
+            accepted=cuts,
+            deadline=None if max_runtime_s is None else started + max_runtime_s,
+        ):
+            if len(candidate.cdbg.unitigs) <= max_instances:
+                proposals.append((candidate, edit, None, None))
         if not proposals:
             result.steps.append(
                 SearchStep(iteration, None, current_score.total, current_score.total, False, state_id, state_id)
@@ -702,6 +1140,13 @@ def mcmc_search(
             break
         candidate, edit, posterior, decision = proposals[rng.randrange(len(proposals))]
         proposed = score_graph(candidate)
+        if edit.edit_type == "debranch":
+            proposed = _score_debranch(
+                current_score.colour, candidate, edit, cuts + 1, accepted_edits, current, colour_debt
+            )
+        elif cuts:
+            proposed = _apply_colour_debt(proposed, colour_debt)
+            proposed = _score_with_cut(proposed, cuts)
         if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
             break
         raw = proposed.total - current_score.total
@@ -717,6 +1162,8 @@ def mcmc_search(
             continue
         current = candidate
         current_score = proposed
+        if edit.edit_type == "debranch":
+            colour_debt = score_graph(candidate).colour - proposed.colour
         proposal_cache = {
             key: value for key, value in proposal_cache.items() if value[0] is current
         }

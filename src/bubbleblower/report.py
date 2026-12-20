@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from metametro.formats.cdbg.io import dump_cdbg
@@ -78,6 +79,7 @@ def write_result(result: SearchResult, directory: str | Path) -> None:
                 f"{step.score_before:.6g}",
                 f"{step.score_after:.6g}",
                 "yes" if step.accepted else "no",
+                "" if edit is None else edit.reason.replace("\t", " "),
             ]
         )
     _write_tsv(
@@ -93,12 +95,14 @@ def write_result(result: SearchResult, directory: str | Path) -> None:
             "score_before",
             "score_after",
             "accepted",
+            "reason",
         ],
         history,
     )
     score_rows = []
+    accepted_steps = [step for step in result.steps if step.accepted]
     for index, score in enumerate(result.scores):
-        step = result.steps[index - 1] if index and index - 1 < len(result.steps) else None
+        step = accepted_steps[index - 1] if index and index - 1 < len(accepted_steps) else None
         state_id = 0 if step is None else step.state_id
         score_rows.append(
             [
@@ -111,6 +115,7 @@ def write_result(result: SearchResult, directory: str | Path) -> None:
                 f"{-score.complexity:.6g}",
                 f"{score.colour:.6g}",
                 f"{score.read_support:.6g}",
+                f"{-score.cut:.6g}",
                 str(score.n_forks),
                 str(score.n_bubbles),
                 str(score.n_instances),
@@ -128,9 +133,15 @@ def write_result(result: SearchResult, directory: str | Path) -> None:
             "complexity_penalty",
             "colour_score",
             "read_support_score",
+            "cut_penalty",
             "n_forks",
             "n_bubbles",
             "n_instances",
         ],
         score_rows,
     )
+    if result.debranch:
+        (root / "debranch.json").write_text(
+            json.dumps(result.debranch, indent=2) + "\n",
+            encoding="utf-8",
+        )

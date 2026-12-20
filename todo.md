@@ -13,6 +13,7 @@ Check a box only after mandatory tests pass. This is the implementation contract
 
 - [x] Animate each resolution state on a pinned Fruchterman–Reingold layout (VERSION 0.10.2)
 - [x] On each iteration, either merge two nodes that sit in one bubble or next to each other, unioning their colours, or split one node. Adjacent merges use `merge_adjacent(..., union_colours=True)`. Two bubble unitigs merge with `merge_instances` when their sequences match. (VERSION 0.17.8)
+- [x] Cut one unsupported low-coverage link with `cut_link` (`edit_type` `debranch`). Search proposes the cut even when no bubble is present. The cut penalty and the per-run limit are recorded with the result. (VERSION 0.17.14)
 - [ ] A split partitions that node's colour: a binary 0/1 mask, or a gradual weight in `[0, 1]`, chosen by the method and by whether the colour channel is a mask or a score
 - [x] A launch criterion chooses merge versus split. `choose_launch_action` returns `merge`, `split`, or `none` for one bubble. Search uses that decision: `merge` proposes a pop and a colour-union merge, `split` proposes only a split, and `none` proposes no edit. A split gets a colour mask when branch colours differ from the shared node. Bayesian posteriors `coverage` and `multimodal` feed that decision. They are not a trained model
 - [ ] An ML launch criterion on a CGT (NumPy GCN or PyG GCN from MetaMetro). Not implemented. `kmer_divergence` and `colour_topology` are fixed thresholds, not a trained model
