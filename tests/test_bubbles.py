@@ -5,13 +5,13 @@ from __future__ import annotations
 import pytest
 
 from bubbleblower.classify import classify_bubble
-from bubbleblower.detect import detect_bubbles
+from bubbleblower.detect import detect_bubbles, detect_superbubbles
 from bubbleblower.edits import duplicate_instance, merge_instances, pop_branch, revert, split_instance
 from bubbleblower.evaluate import classification_metrics, resolution_metrics
 from bubbleblower.features import extract_features
 from bubbleblower.fixtures import error_bubble, nested_bubbles, shared_duplicate_node, strain_bubble
 from bubbleblower.generate import generate_bubble_benchmark
-from bubbleblower.graph import semantic_signature, sequence_hash
+from bubbleblower.graph import records_to_tocumg, semantic_signature, sequence_hash
 from bubbleblower.search import greedy_search
 
 pytestmark = pytest.mark.mandatory
@@ -206,6 +206,177 @@ def test_greedy_improves_score_and_pops_error() -> None:
 def test_nested_bubbles_are_both_found() -> None:
     bubbles = detect_bubbles(nested_bubbles())
     assert len(bubbles) >= 2
+
+
+def test_superbubble_finds_an_outer_region_with_an_internal_fork() -> None:
+    graph = records_to_tocumg(
+        graph_id="superbubble",
+        colors=[
+            {"color_id": "0", "namespace": "sample", "value": "taxon_1"},
+            {"color_id": "1", "namespace": "sample", "value": "taxon_2"},
+        ],
+        nodes=[
+            {"id": "S", "sequence": "AAAAAA", "colors": [0, 1], "coverage": 30.0},
+            {"id": "A", "sequence": "CCCCCC", "colors": [0], "coverage": 10.0},
+            {"id": "B", "sequence": "GGGGGG", "colors": [1], "coverage": 20.0},
+            {"id": "C", "sequence": "TTTTTT", "colors": [1], "coverage": 20.0},
+            {"id": "D", "sequence": "ACACAC", "colors": [1], "coverage": 10.0},
+            {"id": "T", "sequence": "AGAGAG", "colors": [0, 1], "coverage": 30.0},
+        ],
+        links=[
+            {"id": "eSA", "source": "S", "target": "A", "colors": [0], "coverage": 10.0},
+            {"id": "eAT", "source": "A", "target": "T", "colors": [0], "coverage": 10.0},
+            {"id": "eSB", "source": "S", "target": "B", "colors": [1], "coverage": 20.0},
+            {"id": "eBC", "source": "B", "target": "C", "colors": [1], "coverage": 10.0},
+            {"id": "eBD", "source": "B", "target": "D", "colors": [1], "coverage": 10.0},
+            {"id": "eDC", "source": "D", "target": "C", "colors": [1], "coverage": 10.0},
+            {"id": "eCT", "source": "C", "target": "T", "colors": [1], "coverage": 20.0},
+        ],
+    )
+    source = graph.unitig_id_for_member("S")
+    sink = graph.unitig_id_for_member("T")
+    simple = detect_bubbles(graph)
+    assert all(bubble.source != source or bubble.sink != sink for bubble in simple)
+    found = detect_superbubbles(graph)
+    outer = [bubble for bubble in found if bubble.source == source and bubble.sink == sink]
+    assert len(outer) == 1
+    assert len(outer[0].branches) == 2
+
+    chained = records_to_tocumg(
+        graph_id="superbubble_tail",
+        colors=graph.cdbg.colors,
+        nodes=[
+            {"id": "S", "sequence": "AAAAAA", "colors": [0, 1], "coverage": 30.0},
+            {"id": "A", "sequence": "CCCCCC", "colors": [0], "coverage": 10.0},
+            {"id": "B", "sequence": "GGGGGG", "colors": [1], "coverage": 20.0},
+            {"id": "C", "sequence": "TTTTTT", "colors": [1], "coverage": 20.0},
+            {"id": "D", "sequence": "ACACAC", "colors": [1], "coverage": 10.0},
+            {"id": "T", "sequence": "AGAGAG", "colors": [0, 1], "coverage": 30.0},
+            *[
+                {"id": f"X{index}", "sequence": "ACGTAC", "colors": [0], "coverage": 4.0}
+                for index in range(29)
+            ],
+        ],
+        links=[
+            {"id": "eSA", "source": "S", "target": "A", "colors": [0], "coverage": 10.0},
+            {"id": "eAT", "source": "A", "target": "T", "colors": [0], "coverage": 10.0},
+            {"id": "eSB", "source": "S", "target": "B", "colors": [1], "coverage": 20.0},
+            {"id": "eBC", "source": "B", "target": "C", "colors": [1], "coverage": 10.0},
+            {"id": "eBD", "source": "B", "target": "D", "colors": [1], "coverage": 10.0},
+            {"id": "eDC", "source": "D", "target": "C", "colors": [1], "coverage": 10.0},
+            {"id": "eCT", "source": "C", "target": "T", "colors": [1], "coverage": 20.0},
+            {"id": "eTX0", "source": "T", "target": "X0", "colors": [0], "coverage": 4.0},
+            *[
+                {"id": f"eX{index}", "source": f"X{index}", "target": f"X{index + 1}", "colors": [0], "coverage": 4.0}
+                for index in range(28)
+            ],
+        ],
+    )
+    tail_source = chained.unitig_id_for_member("S")
+    tail_sink = chained.unitig_id_for_member("T")
+    assert any(
+        bubble.source == tail_source and bubble.sink == tail_sink
+        for bubble in detect_superbubbles(chained)
+    )
+
+    cyclic = records_to_tocumg(
+        graph_id="superbubble_cycle",
+        colors=graph.cdbg.colors,
+        nodes=[
+            {"id": "S", "sequence": "AAAAAA", "colors": [0, 1], "coverage": 30.0},
+            {"id": "A", "sequence": "CCCCCC", "colors": [0], "coverage": 10.0},
+            {"id": "B", "sequence": "GGGGGG", "colors": [1], "coverage": 20.0},
+            {"id": "C", "sequence": "TTTTTT", "colors": [1], "coverage": 20.0},
+            {"id": "D", "sequence": "ACACAC", "colors": [1], "coverage": 10.0},
+            {"id": "T", "sequence": "AGAGAG", "colors": [0, 1], "coverage": 30.0},
+        ],
+        links=[
+            {"id": "eSA", "source": "S", "target": "A", "colors": [0], "coverage": 10.0},
+            {"id": "eAT", "source": "A", "target": "T", "colors": [0], "coverage": 10.0},
+            {"id": "eSB", "source": "S", "target": "B", "colors": [1], "coverage": 20.0},
+            {"id": "eBC", "source": "B", "target": "C", "colors": [1], "coverage": 10.0},
+            {"id": "eBD", "source": "B", "target": "D", "colors": [1], "coverage": 10.0},
+            {"id": "eDC", "source": "D", "target": "C", "colors": [1], "coverage": 10.0},
+            {"id": "eCB", "source": "C", "target": "B", "colors": [1], "coverage": 10.0},
+            {"id": "eCT", "source": "C", "target": "T", "colors": [1], "coverage": 20.0},
+        ],
+    )
+    assert detect_superbubbles(cyclic) == []
+
+
+def _series_superbubble(*, bypass: bool, both_strands: bool):
+    nodes = [
+        {"id": "P", "sequence": "AAAAAA", "colors": [0, 1], "coverage": 30.0},
+        {"id": "L", "sequence": "CCCCCC", "colors": [0], "coverage": 10.0},
+        {"id": "R", "sequence": "GGGGGG", "colors": [1], "coverage": 10.0},
+        {"id": "S", "sequence": "TTTTTT", "colors": [0, 1], "coverage": 30.0},
+        {"id": "A", "sequence": "ACACAC", "colors": [0], "coverage": 10.0},
+        {"id": "B", "sequence": "AGAGAG", "colors": [1], "coverage": 20.0},
+        {"id": "C", "sequence": "TCTCTC", "colors": [1], "coverage": 20.0},
+        {"id": "D", "sequence": "CACACA", "colors": [1], "coverage": 10.0},
+        {"id": "T", "sequence": "GCGCGC", "colors": [0, 1], "coverage": 30.0},
+    ]
+    links = [
+        {"id": "ePL", "source": "P", "target": "L", "colors": [0], "coverage": 10.0},
+        {"id": "eLS", "source": "L", "target": "S", "colors": [0], "coverage": 10.0},
+        {"id": "ePR", "source": "P", "target": "R", "colors": [1], "coverage": 10.0},
+        {"id": "eRS", "source": "R", "target": "S", "colors": [1], "coverage": 10.0},
+        {"id": "eSA", "source": "S", "target": "A", "colors": [0], "coverage": 10.0},
+        {"id": "eAT", "source": "A", "target": "T", "colors": [0], "coverage": 10.0},
+        {"id": "eSB", "source": "S", "target": "B", "colors": [1], "coverage": 20.0},
+        {"id": "eBC", "source": "B", "target": "C", "colors": [1], "coverage": 10.0},
+        {"id": "eBD", "source": "B", "target": "D", "colors": [1], "coverage": 10.0},
+        {"id": "eDC", "source": "D", "target": "C", "colors": [1], "coverage": 10.0},
+        {"id": "eCT", "source": "C", "target": "T", "colors": [1], "coverage": 20.0},
+    ]
+    if bypass:
+        links.append({"id": "ePT", "source": "P", "target": "T", "colors": [0, 1], "coverage": 4.0})
+    if both_strands:
+        reverse = []
+        for link in links:
+            reverse.append(
+                {
+                    "id": link["id"] + "r",
+                    "source": link["target"],
+                    "target": link["source"],
+                    "colors": list(link["colors"]),
+                    "coverage": link["coverage"],
+                }
+            )
+        links.extend(reverse)
+    graph = records_to_tocumg(
+        graph_id="series_superbubble",
+        colors=[
+            {"color_id": "0", "namespace": "sample", "value": "taxon_1"},
+            {"color_id": "1", "namespace": "sample", "value": "taxon_2"},
+        ],
+        nodes=nodes,
+        links=links,
+    )
+    if both_strands:
+        for link in graph.cdbg.links:
+            link.orientation = "--" if link.link_id.endswith("r") else "++"
+    return graph
+
+
+def test_superbubble_series_keeps_the_closer_exit() -> None:
+    graph = _series_superbubble(bypass=False, both_strands=True)
+    source = graph.unitig_id_for_member("S")
+    sink = graph.unitig_id_for_member("T")
+    start = graph.unitig_id_for_member("P")
+    found = detect_superbubbles(graph)
+    assert any(bubble.source == source and bubble.sink == sink for bubble in found)
+    assert all(not (bubble.source == start and bubble.sink == sink) for bubble in found)
+
+
+def test_superbubble_bypass_keeps_the_outer_region() -> None:
+    graph = _series_superbubble(bypass=True, both_strands=False)
+    start = graph.unitig_id_for_member("P")
+    sink = graph.unitig_id_for_member("T")
+    found = detect_superbubbles(graph)
+    assert any(bubble.source == start and bubble.sink == sink for bubble in found)
+
+
 def test_synthetic_fixtures_and_generator_use_sample_not_taxon() -> None:
     """#1192: synthetic fixtures and demo generator emit namespace=sample, never gold taxon."""
     from bubbleblower.fixtures import strain_bubble
