@@ -139,6 +139,42 @@ def test_sample_namespace_cut_keeps_unitig_colours(tmp_path: Path) -> None:
     assert {unitig.unitig_id: list(unitig.color_ids) for unitig in result.graph.cdbg.unitigs} == before
 
 
+def _cut_ids(graph, link_id: str) -> tuple[str, ...]:
+    from bubbleblower.edits import _cut_twins
+
+    return _cut_twins(graph, link_id)
+
+
+def test_debranch_proposals_keep_order_and_twins(tmp_path: Path) -> None:
+    """Indexed discovery returns the same non-empty proposal list twice, including the twin."""
+    graph = _false_link_graph(tmp_path)
+    ends = {unitig.sequence: unitig.unitig_id for unitig in graph.cdbg.unitigs}
+    extra = graph.cdbg.links[0].__class__(
+        link_id="eAE",
+        source=ends["ACGTACGT"],
+        target=ends["AACCGGTT"],
+        orientation="++",
+        overlap=None,
+        color_ids=[],
+    )
+    graph.cdbg.links.append(extra)
+    graph.link_coverage["eAE"] = 0.3
+    graph.validate()
+    from bubbleblower.search import debranch_reason
+
+    indexed = [(edit.source_ids, edit.reason) for _edited, edit in propose_debranch(graph)]
+    scanned = []
+    for link in graph.cdbg.links:
+        reason = debranch_reason(graph, link.link_id)
+        if reason is not None:
+            scanned.append((link.link_id, reason))
+    assert len(indexed) >= 1
+    assert [item[0] for item in indexed] == [
+        tuple(_cut_ids(graph, link_id)) for link_id, _reason in scanned
+    ]
+    assert [item[1] for item in indexed] == [item[1] for item in scanned]
+
+
 def test_fifty_bubble_graph_accepts_no_debranch() -> None:
     graph, _truth = generate_bubble_benchmark(seed=42)
     result = greedy_search(graph, max_iterations=8)

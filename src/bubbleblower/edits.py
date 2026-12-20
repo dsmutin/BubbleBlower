@@ -985,14 +985,21 @@ def _cut_twins(graph: AssemblyGraph, link_id: str) -> tuple[str, ...]:
     return (link_id, *matches)
 
 
-def cut_link(graph: AssemblyGraph, link_id: str, *, reason: str) -> tuple[AssemblyGraph, Edit]:
+def cut_link(
+    graph: AssemblyGraph,
+    link_id: str,
+    *,
+    reason: str,
+    removed: tuple[str, ...] | None = None,
+) -> tuple[AssemblyGraph, Edit]:
     """Remove one link and its reverse-complement twin. Both unitigs stay.
 
     Unitig colours and coverage do not change. ``reason`` records the candidate
-    signals that allowed the cut.
+    signals that allowed the cut. ``removed`` is the already resolved link and
+    twin ids; when omitted, the twin is resolved from the graph.
     """
     updated = graph.copy()
-    removed = _cut_twins(updated, link_id)
+    removed = _cut_twins(updated, link_id) if removed is None else removed
     payload = {
         "links": [copy.deepcopy(updated.link(item)) for item in removed],
         "link_coverage": {item: updated.link_coverage[item] for item in removed},

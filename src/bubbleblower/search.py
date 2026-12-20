@@ -336,6 +336,8 @@ def debranch_reason(
     unitigs: dict | None = None,
     incident: dict | None = None,
     twins: dict | None = None,
+    ambiguous: set[str] | None = None,
+    sample_ids: set[int] | None = None,
 ) -> str | None:
     """Return the cut reason when ``link_id`` is a debranch candidate.
 
@@ -348,11 +350,12 @@ def debranch_reason(
     link_map = links if links is not None else {item.link_id: item for item in graph.cdbg.links}
     unitig_map = unitigs if unitigs is not None else {item.unitig_id: item for item in graph.cdbg.unitigs}
     link = link_map[link_id]
-    sample_ids = {
-        int(row["color_id"])
-        for row in (graph.cdbg.colors or [])
-        if row.get("namespace") in _DEBRANCH_NAMESPACES
-    }
+    if sample_ids is None:
+        sample_ids = {
+            int(row["color_id"])
+            for row in (graph.cdbg.colors or [])
+            if row.get("namespace") in _DEBRANCH_NAMESPACES
+        }
     if not sample_ids:
         return None
     link_colours = {int(color) for color in link.color_ids if int(color) in sample_ids}
@@ -374,9 +377,9 @@ def debranch_reason(
     if coverage >= floor:
         return None
     if twins is not None:
-        twin_id = twins.get(link_id)
-        if twin_id == "":
+        if ambiguous is not None and link_id in ambiguous:
             return None
+        twin_id = twins.get(link_id)
         removed = {link_id} if twin_id is None else {link_id, twin_id}
     else:
         from bubbleblower.edits import _cut_twins
@@ -467,6 +470,7 @@ def propose_debranch(
     from bubbleblower.edits import _twin_orientation
 
     twins: dict[str, str | None] = {}
+    ambiguous: set[str] = set()
     claimant_counts = {
         key: len(ids) for key, ids in reverse.items()
     }
@@ -478,7 +482,9 @@ def propose_debranch(
         else:
             match_count = len(bucket)
         if match_count != 1:
-            twins[item.link_id] = "" if match_count else None
+            twins[item.link_id] = None
+            if match_count:
+                ambiguous.add(item.link_id)
             continue
         matches = [next(link_id for link_id in bucket if link_id != item.link_id)]
         reverse_link = link_map[matches[0]]
@@ -491,7 +497,16 @@ def propose_debranch(
         claimant_count = claimant_counts.get(forward_key, 0)
         if reverse_link.link_id in reverse.get(forward_key, set()):
             claimant_count -= 1
-        twins[item.link_id] = matches[0] if claimant_count == 1 else ""
+        if claimant_count == 1:
+            twins[item.link_id] = matches[0]
+        else:
+            twins[item.link_id] = None
+            ambiguous.add(item.link_id)
+    sample_ids = {
+        int(row["color_id"])
+        for row in (graph.cdbg.colors or [])
+        if row.get("namespace") in _DEBRANCH_NAMESPACES
+    }
     for link in graph.cdbg.links:
         if deadline is not None and time.monotonic() >= deadline:
             break
@@ -505,13 +520,17 @@ def propose_debranch(
             unitigs=unitig_map,
             incident=incident,
             twins=twins,
+            ambiguous=ambiguous,
+            sample_ids=sample_ids,
         )
         if reason is None:
             continue
         if deadline is not None and time.monotonic() >= deadline:
             break
         try:
-            edited, edit = cut_link(graph, link.link_id, reason=reason)
+            twin_id = twins.get(link.link_id)
+            removed = (link.link_id,) if twin_id is None else (link.link_id, twin_id)
+            edited, edit = cut_link(graph, link.link_id, reason=reason, removed=removed)
         except ValueError:
             continue
         seen.update(edit.source_ids)
@@ -1119,18 +1138,18 @@ def mcmc_search(
                 ):
                     if len(candidate.cdbg.unitigs) <= max_instances:
                         proposals.append((candidate, edit, None, None))
+            cuts = sum(1 for item in accepted_edits if item.edit_type == "debranch")
+            for candidate, edit in propose_debranch(
+                current,
+                coverage_fraction=debranch_fraction,
+                limit=max_debranch,
+                accepted=cuts,
+                deadline=None if max_runtime_s is None else started + max_runtime_s,
+            ):
+                if len(candidate.cdbg.unitigs) <= max_instances:
+                    proposals.append((candidate, edit, None, None))
             if complete and (max_runtime_s is None or time.monotonic() < started + max_runtime_s):
                 proposal_cache[id(current)] = (current, list(proposals))
-        cuts = sum(1 for item in accepted_edits if item.edit_type == "debranch")
-        for candidate, edit in propose_debranch(
-            current,
-            coverage_fraction=debranch_fraction,
-            limit=max_debranch,
-            accepted=cuts,
-            deadline=None if max_runtime_s is None else started + max_runtime_s,
-        ):
-            if len(candidate.cdbg.unitigs) <= max_instances:
-                proposals.append((candidate, edit, None, None))
         if not proposals:
             result.steps.append(
                 SearchStep(iteration, None, current_score.total, current_score.total, False, state_id, state_id)
