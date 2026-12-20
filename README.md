@@ -9,7 +9,7 @@ Iterative debubbling of a MetaMetro ToCUMG (totally coloured universal metagenom
 
 The graph is an input. BubbleBlower adopts a ToCUMG from `cfa_to_cdbg` or `load_cdbg`, or binds a coloured graph tensor to the ToCUMG it was built from. It does not assemble unitigs, and a tensor is not turned into another graph. GFA and MEGAHIT FASTG are loaded with MetaMetro's `gfa_to_cfa` and `fastg_to_cfa`.
 
-Strain variation and sequencing error both appear as bubbles: two or more paths between the same source and sink. A colour-aware score keeps an edit only when that score rises.
+Strain variation and sequencing error both appear as bubbles: two or more paths between the same source and sink. Greedy and beam search keep an edit only when the colour-aware score rises. MCMC may accept a downhill move and returns the best state it visited.
 
 Concepts and contracts: [wiki](https://github.com/dsmutin/BubbleBlower/wiki). Version: [`VERSION`](VERSION).
 
@@ -17,15 +17,15 @@ Concepts and contracts: [wiki](https://github.com/dsmutin/BubbleBlower/wiki). Ve
 
 1. **Load** a ToCUMG directory (`--cdbg`), or the built-in strain bubble when no graph is given. That bubble is a CFA compacted by MetaMetro.
 2. **Detect** bubbles between a shared source and sink.
-3. **Classify** each bubble. Two Bayesian posteriors exist: `coverage` (Poisson coverage, model `coverage-poisson-1`) and `multimodal` (coverage plus colour equality, long-read linkage, and k-mer support). They return probabilities. They do not edit the graph and they do not choose merge versus split.
-4. **Search** reversible edits — pop a branch or split a shared node — and keep an edit only when the global score rises. Search is greedy, beam, or MCMC. (Same-colour unitig merging lives separately in `debubblers.compact_same_colour` via `edits.merge_adjacent`.)
+3. **Classify** each bubble. Two Bayesian posteriors exist: `coverage` (Poisson coverage, model `coverage-poisson-1`) and `multimodal` (coverage plus colour equality, long-read linkage, and k-mer support). They return probabilities and do not edit the graph. `choose_launch_action` turns a posterior into `merge`, `split`, or `none`.
+4. **Search** reversible edits. A `merge` decision proposes only a pop of the minor branch. A `split` decision proposes only a split, with a colour mask when branch colours differ from the shared node. A `none` decision proposes no edit. Greedy and beam search keep an edit only when the global score rises. MCMC may accept a downhill move and returns the best state. Same-colour unitig merging lives separately in `debubblers.compact_same_colour` via `edits.merge_adjacent`.
 5. **Write** the resolved ToCUMG and three tables: `bubble_results.tsv`, `edit_history.tsv`, `state_scores.tsv`.
 
 Graph-only modes `kmer_divergence` and `colour_topology` are fixed thresholds on sequence and colour. They label a simple bubble as error, variation, or multi, then pop, retain, or split. They are not a trained model.
 
 ## What the implementation is expected to do
 
-Each iteration either merges two nodes (inside a bubble or adjacent) and unions their colours, or splits one node and partitions its colour. A binary channel becomes a 0/1 mask. A gradual channel keeps a weight in `[0, 1]`. A launch criterion chooses the edit. The Bayesian posteriors above are not that switch. An ML criterion on the MetaMetro GCN (NumPy or PyTorch Geometric) is not implemented.
+The implemented launch criterion is `choose_launch_action`. It chooses pop, split, or no edit. It does not yet merge two nodes and union their colours. A split can partition colour with a binary 0/1 mask or a weight in `[0, 1]`. An ML criterion on the MetaMetro GCN (NumPy or PyTorch Geometric) is not implemented.
 
 Debubbling with those edits is to be compared with the assembler's own bubble removal on AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime, from pinned inputs. That comparison is not in the tree. The synthetic benchmark (`examples/benchmark/run.py`, seed 42) scores AMBER F1 on 50 fixture bubbles. Its colours are labels on the CFA, not taxids assigned before read simulation. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

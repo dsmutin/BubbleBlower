@@ -14,7 +14,7 @@ Check a box only after mandatory tests pass. This is the implementation contract
 - [x] Animate each resolution state on a pinned Fruchterman–Reingold layout (VERSION 0.10.2)
 - [ ] On each iteration, either merge two nodes that sit in one bubble or next to each other, unioning their colours, or split one node
 - [ ] A split partitions that node's colour: a binary 0/1 mask, or a gradual weight in `[0, 1]`, chosen by the method and by whether the colour channel is a mask or a score
-- [ ] A launch criterion chooses merge versus split. Bayesian criteria that exist today are posteriors only: `coverage` (Poisson, `coverage-poisson-1`) and `multimodal` (those coverage terms plus colour equality, long-read linkage, and k-mer support). They adjust a pop candidate. They do not choose merge versus split
+- [x] A launch criterion chooses merge versus split. `choose_launch_action` returns `merge`, `split`, or `none` for one bubble. Search uses that decision: `merge` proposes only a pop, `split` proposes only a split, and `none` proposes no edit. A split gets a colour mask when branch colours differ from the shared node. Bayesian posteriors `coverage` and `multimodal` feed that decision. They are not a trained model
 - [ ] An ML launch criterion on a CGT (NumPy GCN or PyG GCN from MetaMetro). Not implemented. `kmer_divergence` and `colour_topology` are fixed thresholds, not a trained model
 - [ ] Train debubblers on MetaMetro benches and check them on initial MEGAHIT graphs (k21 FASTG plus bubble_seq.fa) from half_strains, low75, low75half, high100, heldout_genera. Uses the ML launch criterion above
 - [ ] Cap debubbler edits at the first-pass decision count in the library. Today the cap lives only in `examples/half/score_*`; the library default is `max(8, 3 × bubbles)` (`debubblers.py`)
@@ -86,9 +86,9 @@ Check a box only after mandatory tests pass. This is the implementation contract
 
 These are absent. Do not treat the lines above as done.
 
-- The iteration is not "merge two nodes and union their colours" or "split one node and partition its colour". `merge_adjacent` requires equal colours. `merge_instances` unions colours only for copies of one sequence. `split_instance` copies the full colour set onto every piece.
-- There is no binary 0/1 colour mask and no gradual colour weight in `[0, 1]`.
-- Nothing chooses merge versus split. `coverage` and `multimodal` are Bayesian posteriors that reweight a pop. `kmer_divergence` and `colour_topology` are fixed thresholds.
+- The iteration is not yet "merge two nodes and union their colours". `merge_adjacent` requires equal colours. `merge_instances` unions colours only for copies of one sequence.
+- `split_instance` can partition colour with a binary mask or a weight in `[0, 1]`. Search passes a binary mask when branch colours differ from the shared node, and otherwise copies the original colours onto every piece. It does not yet choose mask versus weight from the colour channel type.
+- The launch action `merge` pops the minor branch. It does not merge two nodes and union their colours. `kmer_divergence` and `colour_topology` are fixed thresholds.
 - No trained launch criterion. The MetaMetro NumPy GCN and the PyTorch Geometric GCN are not called.
 - No comparison of those two edits with assembler bubble removal on AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime, and no pinned reproducible run of that comparison.
 - The 50-bubble AMBER F1 run uses CFA fixture labels. It does not use the taxid assigned to each read before metagenome generation.
