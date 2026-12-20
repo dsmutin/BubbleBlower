@@ -49,6 +49,30 @@ def test_duplicate_keeps_sequence_and_changes_instance() -> None:
     assert semantic_signature(graph) != semantic_signature(edited)
 
 
+def test_duplicate_revert_restores_mapping_colours() -> None:
+    """Reverting a duplication restores the CFA mapping colours saved before the edit."""
+    from metametro.fixtures import chain_cfa
+
+    from bubbleblower.graph import adopt_cfa
+
+    graph = adopt_cfa(chain_cfa())
+    shared = graph.unitig_id_for_member("n000001")
+    before = {
+        (row.cfa_node_id, row.ordinal): list(row.color_ids)
+        for row in graph.cdbg.mapping
+        if row.unitig_id == shared
+    }
+    edited, edit = duplicate_instance(graph, shared)
+    restored = revert(edited, edit)
+    after = {
+        (row.cfa_node_id, row.ordinal): list(row.color_ids)
+        for row in restored.cdbg.mapping
+        if row.unitig_id == shared
+    }
+    assert before["n000001", 0] == [0]
+    assert after == before
+
+
 def test_duplicate_merge_round_trip() -> None:
     graph = shared_duplicate_node()
     shared = graph.unitig_id_for_member("X")

@@ -256,7 +256,14 @@ def duplicate_instance(graph: AssemblyGraph, instance_id: str) -> tuple[Assembly
         source_ids=(instance_id,),
         target_ids=(instance_id, new_id),
         reason=f"duplicate {instance_id}",
-        payload={"original": instance_id, "created": new_id, "coverage": coverage},
+        payload={
+            "original": instance_id,
+            "created": new_id,
+            "coverage": coverage,
+            "mapping": [
+                copy.deepcopy(row) for row in updated.cdbg.mapping if row.unitig_id == instance_id
+            ],
+        },
     )
     updated.validate()
     return updated, edit
@@ -1051,7 +1058,19 @@ def revert(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     if edit.edit_type == "pop":
         return restore_pop(graph, edit)
     if edit.edit_type == "duplicate":
-        merged, _merge_edit = merge_instances(graph, list(edit.target_ids), edit.payload["original"])
+        original = edit.payload["original"]
+        merged, _merge_edit = merge_instances(graph, list(edit.target_ids), original)
+        saved = {
+            (row.cfa_node_id, row.ordinal): list(row.color_ids)
+            for row in edit.payload.get("mapping", [])
+        }
+        for row in merged.cdbg.mapping:
+            if row.unitig_id != original:
+                continue
+            colours = saved.get((row.cfa_node_id, row.ordinal))
+            if colours is not None:
+                row.color_ids = colours
+        merged.validate()
         return merged
     if edit.edit_type == "split":
         return restore_split(graph, edit)

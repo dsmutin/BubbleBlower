@@ -81,6 +81,7 @@ Check a box only after mandatory tests pass. This is the implementation contract
 - [x] Adjacent same-colour merge (equal colours; not a union of different colours)
 - [x] In-place adjacent merge
 - [x] Orientation-aware contig walk
+- [x] Reverting a duplication restores the CFA mapping colours saved before the edit (VERSION 0.17.19)
 - [ ] Beat metaSPAdes, MEGAHIT k21 bubble removal, and metaFlye on the majority of main scores
 
 ## Not in the code
