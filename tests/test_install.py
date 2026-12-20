@@ -31,3 +31,31 @@ def test_non_editable_install_reports_version(repo_root: Path, tmp_path: Path) -
     assert run.returncode == 0, run.stderr
     expected = (repo_root / "VERSION").read_text(encoding="utf-8").strip()
     assert run.stdout.strip() == expected
+
+
+def test_version_does_not_import_metametro(repo_root: Path) -> None:
+    """``bubbleblower --version`` must work before MetaMetro is installed."""
+    script = """
+import sys
+
+class BlockMetaMetro:
+    def find_spec(self, name, path, target=None):
+        if name == "metametro" or name.startswith("metametro."):
+            raise ModuleNotFoundError(name)
+        return None
+
+sys.meta_path.insert(0, BlockMetaMetro())
+from bubbleblower.cli import main
+raise SystemExit(main(["--version"]))
+"""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["PYTHONPATH"] = str(repo_root / "src")
+    run = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert run.returncode == 0, run.stderr
+    expected = (repo_root / "VERSION").read_text(encoding="utf-8").strip()
+    assert run.stdout.strip() == expected

@@ -6,11 +6,6 @@ import argparse
 import json
 
 from bubbleblower import __version__
-from bubbleblower.bootstrap import run_bootstrap, write_bootstrap
-from bubbleblower.fixtures import strain_bubble
-from bubbleblower.pipeline import load_assembly, run_demo
-from bubbleblower.report import write_result
-from bubbleblower.search import beam_search, greedy_search, mcmc_search
 
 
 def _require_coverage(graph, cdbg: str) -> None:
@@ -28,6 +23,11 @@ def _require_coverage(graph, cdbg: str) -> None:
 
 def _resolve_cli(cdbg: str | None, out_dir: str | None, search: str) -> dict:
     """Resolve one graph and optionally write the contracted tables."""
+    from bubbleblower.fixtures import strain_bubble
+    from bubbleblower.pipeline import load_assembly
+    from bubbleblower.report import write_result
+    from bubbleblower.search import beam_search, greedy_search, mcmc_search
+
     if cdbg:
         graph = load_assembly(cdbg)
         _require_coverage(graph, cdbg)
@@ -67,6 +67,10 @@ def _bootstrap_cli(
     fastq_paths: list[str],
 ) -> dict:
     """Run ``replicates`` bootstrap debubbling passes and optionally write ``bootstrap/``."""
+    from bubbleblower.bootstrap import run_bootstrap, write_bootstrap
+    from bubbleblower.fixtures import strain_bubble
+    from bubbleblower.pipeline import load_assembly
+
     if cdbg:
         graph = load_assembly(cdbg)
         _require_coverage(graph, cdbg)
@@ -130,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.version:
         print(__version__)
         return 0
+    from bubbleblower.pipeline import run_demo
+
     if args.bootstrap is not None:
         result = _bootstrap_cli(
             args.cdbg,

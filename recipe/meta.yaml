@@ -26,6 +26,7 @@ requirements:
     - matplotlib-base >=3.10
     - pillow >=11.3
     # MetaMetro is installed from the pinned commit in environment.yml.
+    # The recipe test runs `bubbleblower --version`, which does not import MetaMetro.
 
 test:
   imports:
