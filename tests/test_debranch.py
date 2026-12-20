@@ -175,6 +175,52 @@ def test_debranch_proposals_keep_order_and_twins(tmp_path: Path) -> None:
     assert [item[1] for item in indexed] == [item[1] for item in scanned]
 
 
+def test_empty_string_twin_is_removed_with_its_partner(tmp_path: Path) -> None:
+    """A reverse twin whose link id is empty is removed together with the forward link."""
+    graph = _false_link_graph(tmp_path)
+    forward = graph.link("eBD")
+    twin = forward.__class__(
+        link_id="",
+        source=forward.target,
+        target=forward.source,
+        orientation="--",
+        overlap=forward.overlap,
+        color_ids=[],
+    )
+    graph.cdbg.links.append(twin)
+    graph.link_coverage[""] = graph.link_coverage["eBD"]
+    graph.validate()
+    proposed = list(propose_debranch(graph))
+    removed = [edit.source_ids for _edited, edit in proposed if "eBD" in edit.source_ids or "" in edit.source_ids]
+    assert removed
+    assert set(removed[0]) == {"eBD", ""}
+    edited = next(item for item, edit in proposed if "eBD" in edit.source_ids)
+    assert all(link.link_id not in {"eBD", ""} for link in edited.cdbg.links)
+
+
+def test_ambiguous_reverse_match_is_not_proposed(tmp_path: Path) -> None:
+    """Two reverse links that both match one forward link are not proposed."""
+    graph = _false_link_graph(tmp_path)
+    forward = graph.link("eBD")
+    for link_id in ("eDB1", "eDB2"):
+        graph.cdbg.links.append(
+            forward.__class__(
+                link_id=link_id,
+                source=forward.target,
+                target=forward.source,
+                orientation="--",
+                overlap=forward.overlap,
+                color_ids=[],
+            )
+        )
+        graph.link_coverage[link_id] = graph.link_coverage["eBD"]
+    graph.validate()
+    proposed_ids = {link_id for _edited, edit in propose_debranch(graph) for link_id in edit.source_ids}
+    assert "eBD" not in proposed_ids
+    assert "eDB1" not in proposed_ids
+    assert "eDB2" not in proposed_ids
+
+
 def test_fifty_bubble_graph_accepts_no_debranch() -> None:
     graph, _truth = generate_bubble_benchmark(seed=42)
     result = greedy_search(graph, max_iterations=8)
