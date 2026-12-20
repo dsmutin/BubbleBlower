@@ -70,6 +70,190 @@ def test_bootstrap_axes_and_validation() -> None:
     assert ns_res.contig_rows
 
 
+def test_opposite_strand_cuts_keep_distinct_oriented_keys() -> None:
+    """Cuts that differ only by endpoint strand keep distinct sequence keys."""
+    from bubbleblower.bootstrap import debranch_junction_key
+    from bubbleblower.edits import cut_link
+    from bubbleblower.graph import records_to_tocumg
+
+    graph = records_to_tocumg(
+        graph_id="strands",
+        colors=[],
+        nodes=[
+            {"id": "A", "sequence": "ACGTAAACGT", "colors": [], "coverage": 10.0},
+            {"id": "B", "sequence": "CGTAGGCC", "colors": [], "coverage": 10.0},
+        ],
+        links=[
+            {"id": "ePP", "source": "A", "target": "B", "colors": [], "coverage": 0.4, "orientation": "++"},
+            {"id": "ePM", "source": "A", "target": "B", "colors": [], "coverage": 0.4, "orientation": "-+"},
+        ],
+    )
+    for link in graph.cdbg.links:
+        link.overlap = 3
+    _forward, first = cut_link(graph, "ePP", reason="test")
+    _other, second = cut_link(graph, "ePM", reason="test")
+    assert debranch_junction_key(first) != debranch_junction_key(second)
+
+
+def test_palindromic_same_direction_cuts_share_a_sequence_key() -> None:
+    """Cuts with the same endpoint sequences share one sequence-derived key."""
+    from bubbleblower.bootstrap import debranch_junction_key
+    from bubbleblower.edits import cut_link
+    from bubbleblower.graph import records_to_tocumg
+
+    graph = records_to_tocumg(
+        graph_id="palindrome",
+        colors=[],
+        nodes=[
+            {"id": "A", "sequence": "ACGTACGT", "colors": [], "coverage": 10.0},
+            {"id": "B", "sequence": "GTAATTAC", "colors": [], "coverage": 10.0},
+            {"id": "C", "sequence": "ACGTACGT", "colors": [], "coverage": 10.0},
+            {"id": "D", "sequence": "GTAATTAC", "colors": [], "coverage": 10.0},
+        ],
+        links=[
+            {"id": "eAB", "source": "A", "target": "B", "colors": [], "coverage": 0.4, "orientation": "++"},
+            {"id": "eCD", "source": "C", "target": "D", "colors": [], "coverage": 0.4, "orientation": "--"},
+        ],
+    )
+    _forward, first = cut_link(graph, "eAB", reason="test")
+    _reverse, second = cut_link(graph, "eCD", reason="test")
+    assert debranch_junction_key(first) == debranch_junction_key(second)
+
+
+def test_distinct_debranch_cuts_do_not_share_a_junction_key() -> None:
+    """Two cuts with different endpoint sequences keep different confidence keys."""
+    from bubbleblower.bootstrap import debranch_junction_key
+    from bubbleblower.edits import cut_link
+    from bubbleblower.graph import records_to_tocumg
+
+    graph = records_to_tocumg(
+        graph_id="shared_junction",
+        colors=[],
+        nodes=[
+            {"id": "A", "sequence": "TTTACGTA", "colors": [], "coverage": 10.0},
+            {"id": "B", "sequence": "CGTAAAAA", "colors": [], "coverage": 10.0},
+            {"id": "C", "sequence": "GGGACGTA", "colors": [], "coverage": 10.0},
+            {"id": "D", "sequence": "CGTAAACC", "colors": [], "coverage": 10.0},
+        ],
+        links=[
+            {"id": "eAB", "source": "A", "target": "B", "colors": [], "coverage": 0.4, "overlap": 4},
+            {"id": "eCD", "source": "C", "target": "D", "colors": [], "coverage": 0.4, "overlap": 4},
+        ],
+    )
+    for link in graph.cdbg.links:
+        link.overlap = 4
+    _left, first = cut_link(graph, "eAB", reason="test")
+    _right, second = cut_link(graph, "eCD", reason="test")
+    assert first.payload["links"][0].overlap == 4
+    assert debranch_junction_key(first).startswith("ACGTAA|")
+    assert debranch_junction_key(second).startswith("ACGTAA|")
+    assert debranch_junction_key(first) != debranch_junction_key(second)
+
+
+def test_debranch_junction_key_ignores_twin_order() -> None:
+    """Cutting either reverse-complement twin yields the same junction key."""
+    from bubbleblower.bootstrap import debranch_junction_key
+    from bubbleblower.edits import cut_link
+    from bubbleblower.graph import records_to_tocumg
+
+    graph = records_to_tocumg(
+        graph_id="twins",
+        colors=[],
+        nodes=[
+            {"id": "A", "sequence": "ACGTACGT", "colors": [], "coverage": 10.0},
+            {"id": "B", "sequence": "TTGGTTGG", "colors": [], "coverage": 10.0},
+        ],
+        links=[
+            {"id": "eAB", "source": "A", "target": "B", "colors": [], "coverage": 0.4, "orientation": "++"},
+            {"id": "eBA", "source": "B", "target": "A", "colors": [], "coverage": 0.4, "orientation": "--"},
+        ],
+    )
+    graph.cdbg.metadata["k"] = 4
+    _forward, first = cut_link(graph, "eAB", reason="test")
+    _reverse, second = cut_link(graph, "eBA", reason="test")
+    first.payload["links"] = [first.payload["links"][0]]
+    second.payload["links"] = [second.payload["links"][0]]
+    assert debranch_junction_key(first) == debranch_junction_key(second)
+
+
+def test_bootstrap_records_debranch_by_junction_not_link_id(tmp_path: Path) -> None:
+    """An accepted debranch cut is keyed by its junction sequence, not its link id."""
+    from bubbleblower.colour_reads import colour_from_fastq
+    from bubbleblower.graph import records_to_tocumg
+
+    graph = records_to_tocumg(
+        graph_id="false_link",
+        colors=[],
+        nodes=[
+            {"id": "A", "sequence": "ACGTACGT", "colors": [], "coverage": 10.0},
+            {"id": "B", "sequence": "TTGGTTGG", "colors": [], "coverage": 10.0},
+            {"id": "C", "sequence": "GGCCAAGG", "colors": [], "coverage": 10.0},
+            {"id": "D", "sequence": "CCTTAACC", "colors": [], "coverage": 10.0},
+            {"id": "E", "sequence": "AACCGGTT", "colors": [], "coverage": 10.0},
+        ],
+        links=[
+            {"id": "eAB", "source": "A", "target": "B", "colors": [], "coverage": 10.0},
+            {"id": "eBC", "source": "B", "target": "C", "colors": [], "coverage": 12.4},
+            {"id": "eCD", "source": "C", "target": "D", "colors": [], "coverage": 10.0},
+            {"id": "eDE", "source": "D", "target": "E", "colors": [], "coverage": 10.0},
+            {"id": "eCE", "source": "C", "target": "E", "colors": [], "coverage": 10.0},
+            {"id": "eBD", "source": "B", "target": "D", "colors": [], "coverage": 0.4},
+        ],
+    )
+    reads = [
+        "ACGTACGTTTGGTTGG",
+        "TTGGTTGGGGCCAAGG",
+        "GGCCAAGGCCTTAACC",
+        "CCTTAACCAACCGGTT",
+        "GGCCAAGGAACCGGTT",
+    ]
+    fastq = tmp_path / "reads.fastq"
+    lines = []
+    for index, sequence in enumerate(reads * 2):
+        lines.extend([f"@taxon_1_{index}", sequence, "+", "I" * len(sequence)])
+    fastq.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    coloured = colour_from_fastq(graph, [fastq], k=8, min_depth=2)
+    renamed = coloured.copy()
+    for link in renamed.cdbg.links:
+        if link.link_id == "eBD":
+            link.link_id = "alt_eBD"
+    renamed.link_coverage["alt_eBD"] = renamed.link_coverage.pop("eBD")
+
+    first = run_bootstrap(
+        coloured,
+        replicates=2,
+        axes=("reads",),
+        search="greedy",
+        seed=3,
+        max_iterations=3,
+        fastq_paths=[fastq],
+        fastq_k=8,
+        fastq_min_depth=2,
+    )
+    second = run_bootstrap(
+        renamed,
+        replicates=2,
+        axes=("reads",),
+        search="greedy",
+        seed=3,
+        max_iterations=3,
+        fastq_paths=[fastq],
+        fastq_k=8,
+        fastq_min_depth=2,
+    )
+    debranch = [row for row in first.edit_rows if row["edit_type"] == "debranch"]
+    assert debranch
+    assert debranch[0]["bubble_id"] == debranch[0]["target_signature"]
+    assert "eBD" not in debranch[0]["bubble_id"]
+    assert {row["bubble_id"] for row in debranch} == {
+        row["bubble_id"] for row in second.edit_rows if row["edit_type"] == "debranch"
+    }
+    write_bootstrap(first, tmp_path / "bootstrap")
+    written = (tmp_path / "bootstrap" / "edit_confidence.tsv").read_text(encoding="utf-8")
+    assert "debranch" in written
+    assert debranch[0]["bubble_id"] in written
+
+
 def test_bootstrap_keys_are_sequence_derived_not_unitig_ids() -> None:
     """Confidence keys stay identical when unitig and link ids are relabelled."""
     base = error_bubble()

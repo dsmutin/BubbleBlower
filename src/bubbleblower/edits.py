@@ -997,9 +997,11 @@ def cut_link(graph: AssemblyGraph, link_id: str, *, reason: str) -> tuple[Assemb
         "links": [copy.deepcopy(updated.link(item)) for item in removed],
         "link_coverage": {item: updated.link_coverage[item] for item in removed},
         "link_ids": [link.link_id for link in updated.cdbg.links],
+        "k": updated.cdbg.metadata.get("k"),
         "endpoint_sequences": {
-            updated.link(link_id).source: updated.unitig(updated.link(link_id).source).sequence,
-            updated.link(link_id).target: updated.unitig(updated.link(link_id).target).sequence,
+            unitig_id: updated.unitig(unitig_id).sequence
+            for item in removed
+            for unitig_id in (updated.link(item).source, updated.link(item).target)
         },
         "annotations": _snapshot_annotations(updated),
     }

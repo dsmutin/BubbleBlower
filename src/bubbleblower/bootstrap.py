@@ -61,6 +61,28 @@ def _poisson(rng: random.Random, lam: float) -> float:
     return float(count - 1)
 
 
+def _oriented_junction(source: str, target: str, overlap: int | None) -> str:
+    if (
+        overlap is not None
+        and overlap > 0
+        and len(source) > overlap
+        and len(target) > overlap
+        and source[-overlap:] == target[:overlap]
+    ):
+        return _canonical(source[-(overlap + 1) :] + target[overlap : overlap + 1])
+    pair = f"{sequence_hash(source)[:16]}:{sequence_hash(target)[:16]}"
+    reverse = f"{sequence_hash(_revcomp(target))[:16]}:{sequence_hash(_revcomp(source))[:16]}"
+    return min(pair, reverse)
+
+
+def _link_overlap(link, k: object) -> int | None:
+    if link.overlap is not None:
+        return link.overlap
+    if isinstance(k, int) and not isinstance(k, bool) and k > 1:
+        return k - 1
+    return None
+
+
 def link_junction_key(graph: AssemblyGraph, link) -> str:
     """Return a canonical (k+1)-mer junction key for one link."""
     seqs = {unitig.unitig_id: unitig.sequence for unitig in graph.cdbg.unitigs}
@@ -77,6 +99,25 @@ def link_junction_key(graph: AssemblyGraph, link) -> str:
     pair = f"{sequence_hash(src_seq)[:16]}:{sequence_hash(tgt_seq)[:16]}"
     rev_pair = f"{sequence_hash(_revcomp(tgt_seq))[:16]}:{sequence_hash(_revcomp(src_seq))[:16]}"
     return min(pair, rev_pair)
+
+
+def debranch_junction_key(edit) -> str:
+    """Return the sequence-derived junction key of a debranch cut.
+
+    Both stored orientations contribute, and the smaller key is kept, so the
+    key does not depend on which reverse-complement twin is listed first.
+    """
+    sequences = edit.payload["endpoint_sequences"]
+    keys = []
+    for link in edit.payload["links"]:
+        orientation = link.orientation or "++"
+        source = _oriented(sequences[link.source], orientation[0])
+        target = _oriented(sequences[link.target], orientation[1])
+        junction = _oriented_junction(source, target, _link_overlap(link, edit.payload.get("k")))
+        pair = f"{sequence_hash(source)[:16]}:{sequence_hash(target)[:16]}"
+        reverse = f"{sequence_hash(_revcomp(target))[:16]}:{sequence_hash(_revcomp(source))[:16]}"
+        keys.append(f"{junction}|{min(pair, reverse)}")
+    return min(keys)
 
 
 def _edit_target_signature(graph: AssemblyGraph, source_ids: tuple[str, ...]) -> str:
@@ -285,7 +326,13 @@ def _run_one_replicate(payload: dict) -> BootstrapReplicateSummary:
 
     accepted_keys: set[tuple[str, str, str]] = set()
     for step in found.steps:
-        if not step.accepted or step.edit is None or not step.edit.bubble_id:
+        if not step.accepted or step.edit is None:
+            continue
+        if step.edit.edit_type == "debranch":
+            junction = debranch_junction_key(step.edit)
+            accepted_keys.add((junction, "debranch", junction))
+            continue
+        if not step.edit.bubble_id:
             continue
         target_sig = _edit_target_signature(initial_graph, step.edit.source_ids)
         accepted_keys.add((step.edit.bubble_id, step.edit.edit_type, target_sig))

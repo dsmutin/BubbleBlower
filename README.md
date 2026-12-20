@@ -58,7 +58,7 @@ With no graph, `bubbleblower` classifies the built-in strain bubble and prints J
 
 Pass `--bootstrap B` to run `B` independent debubbling replicates with resampling along `--bootstrap-axes` (`seed` for `--search mcmc`, `namespaces`, `reads`, or comma-separated combinations), `--bootstrap-seed`, and `--bootstrap-workers`. Outputs land in `<out-dir>/bootstrap/`:
 
-- `edit_confidence.tsv` (`bubble_id`, `edit_type`, `target_signature`, `count`, `replicates`, `confidence`)
+- `edit_confidence.tsv` (`bubble_id`, `edit_type`, `target_signature`, `count`, `replicates`, `confidence`). A debranch row stores the sequence-derived junction key in both `bubble_id` and `target_signature`.
 - `link_confidence.tsv` (`link_key`, `count`, `replicates`, `confidence`)
 - `contig_confidence.tsv` (`contig_hash`, `length`, `count`, `replicates`, `confidence`)
 - `manifest.yaml` (replicates, axes, seeds, `colourings_used` referencing `CAM1-110`, and package versions)
