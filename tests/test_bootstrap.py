@@ -301,6 +301,39 @@ def test_cli_bootstrap_writes_tables(tmp_path: Path) -> None:
 
 
 @pytest.mark.mandatory
+def test_retained_link_key_falls_back_when_overlap_does_not_match() -> None:
+    """A matching overlap keeps the junction key; a mismatched overlap uses endpoint hashes."""
+    from bubbleblower.bootstrap import link_junction_key
+    from bubbleblower.graph import records_to_tocumg
+
+    graph = records_to_tocumg(
+        graph_id="overlap_keys",
+        colors=[],
+        nodes=[
+            {"id": "A", "sequence": "TTTACGTA", "colors": [], "coverage": 10.0},
+            {"id": "B", "sequence": "CGTAAAAA", "colors": [], "coverage": 10.0},
+            {"id": "C", "sequence": "GGGGGGGG", "colors": [], "coverage": 10.0},
+        ],
+        links=[
+            {"id": "eAB", "source": "A", "target": "B", "colors": [], "coverage": 10.0},
+            {"id": "eAC", "source": "A", "target": "C", "colors": [], "coverage": 10.0},
+        ],
+    )
+    matched = next(link for link in graph.cdbg.links if link.link_id == "eAB")
+    mismatched = next(link for link in graph.cdbg.links if link.link_id == "eAC")
+    matched.overlap = 4
+    mismatched.overlap = 4
+    assert link_junction_key(graph, matched) == "ACGTAA"
+    from bubbleblower.bootstrap import _oriented, _revcomp
+    from bubbleblower.graph import sequence_hash
+
+    source = _oriented(graph.unitig(mismatched.source).sequence, "+")
+    target = _oriented(graph.unitig(mismatched.target).sequence, "+")
+    pair = f"{sequence_hash(source)[:16]}:{sequence_hash(target)[:16]}"
+    reverse = f"{sequence_hash(_revcomp(target))[:16]}:{sequence_hash(_revcomp(source))[:16]}"
+    assert link_junction_key(graph, mismatched) == min(pair, reverse)
+
+
 def test_link_junction_key_no_dinucleotide_collapse_on_bench(tmp_path: Path) -> None:
     """When overlap and metadata['k'] are absent, distinct links must not collapse to 2-mers."""
     from bubbleblower.bench_input import load_bench_graph

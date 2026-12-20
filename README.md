@@ -63,7 +63,7 @@ Pass `--bootstrap B` to run `B` independent debubbling replicates with resamplin
 - `contig_confidence.tsv` (`contig_hash`, `length`, `count`, `replicates`, `confidence`)
 - `manifest.yaml` (replicates, axes, seeds, `colourings_used` referencing `CAM1-110`, and package versions)
 
-All keys are derived from sequences (bubble signatures, canonical junction `(k+1)`-mers, and canonical contig SHA-256 hashes), never per-run unitig or link ids.
+All keys are derived from sequences (bubble signatures, canonical junction `(k+1)`-mers, and canonical contig SHA-256 hashes), never per-run unitig or link ids. A retained link uses the endpoint-hash pair when its stored overlap, or the overlap inferred from graph `k`, does not match its endpoint sequences. Keys from earlier runs can differ for those links.
 
 ```bash
 python examples/toy/run.py

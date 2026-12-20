@@ -84,21 +84,12 @@ def _link_overlap(link, k: object) -> int | None:
 
 
 def link_junction_key(graph: AssemblyGraph, link) -> str:
-    """Return a canonical (k+1)-mer junction key for one link."""
+    """Return a canonical junction key, or endpoint hashes when the overlap does not match."""
     seqs = {unitig.unitig_id: unitig.sequence for unitig in graph.cdbg.unitigs}
     ori = link.orientation or "++"
     src_seq = _oriented(seqs[link.source], ori[0])
     tgt_seq = _oriented(seqs[link.target], ori[1])
-    overlap = link.overlap
-    if overlap is None:
-        raw_k = graph.cdbg.metadata.get("k")
-        overlap = int(raw_k) - 1 if isinstance(raw_k, int) and raw_k > 1 else None
-    if overlap is not None and overlap > 0 and len(src_seq) > overlap and len(tgt_seq) > overlap:
-        kmer = src_seq[-(overlap + 1) :] + tgt_seq[overlap : overlap + 1]
-        return _canonical(kmer)
-    pair = f"{sequence_hash(src_seq)[:16]}:{sequence_hash(tgt_seq)[:16]}"
-    rev_pair = f"{sequence_hash(_revcomp(tgt_seq))[:16]}:{sequence_hash(_revcomp(src_seq))[:16]}"
-    return min(pair, rev_pair)
+    return _oriented_junction(src_seq, tgt_seq, _link_overlap(link, graph.cdbg.metadata.get("k")))
 
 
 def debranch_junction_key(edit) -> str:
