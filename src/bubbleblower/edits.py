@@ -567,7 +567,7 @@ def merge_adjacent(
             "link_coverage_order": list(updated.link_coverage),
             "lineage_order": list(updated.lineage),
             "colour_weights_order": list(updated.colour_weights),
-            "annotations": _snapshot_annotations(updated) if getattr(updated.cdbg, "annotations", None) else None,
+            "annotations": snapshot["annotations"] if snapshot["annotations"] else None,
         }
     try:
         edit = _apply_adjacent_merge(

@@ -574,11 +574,16 @@ def test_failed_inplace_merge_leaves_the_graph_unchanged(monkeypatch) -> None:
     from bubbleblower.graph import AssemblyGraph
 
     graph = _adjacent_pair()
+    left = graph.unitig_id_for_member("A")
+    right = graph.unitig_id_for_member("B")
+    _annotate(graph, feature="cov", target_type="node", values={left: 1.5, right: 2.5})
     original = semantic_signature(graph)
     unitig_order = [unitig.unitig_id for unitig in graph.cdbg.unitigs]
     link_order = [link.link_id for link in graph.cdbg.links]
     coverage_order = list(graph.node_coverage)
     lineage_order = list(graph.lineage)
+    annotation_ids = list(graph.cdbg.annotations[0].target_ids)
+    annotation_values = [float(value) for value in graph.cdbg.annotations[0].values]
     calls = {"n": 0}
     real = AssemblyGraph.validate
 
@@ -597,3 +602,5 @@ def test_failed_inplace_merge_leaves_the_graph_unchanged(monkeypatch) -> None:
     assert [link.link_id for link in graph.cdbg.links] == link_order
     assert list(graph.node_coverage) == coverage_order
     assert list(graph.lineage) == lineage_order
+    assert list(graph.cdbg.annotations[0].target_ids) == annotation_ids
+    assert [float(value) for value in graph.cdbg.annotations[0].values] == annotation_values

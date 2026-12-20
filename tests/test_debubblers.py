@@ -241,3 +241,57 @@ def test_compact_same_colour_copies_the_graph_once(monkeypatch) -> None:
     assert len(compacted.cdbg.unitigs) == 1
     assert copies["n"] == 1
     assert full_link_copies["n"] == 0
+
+
+def test_compact_same_colour_snapshots_annotations_once_per_merge(monkeypatch) -> None:
+    from metametro.formats.cdbg.annotations import annotate_cdbg
+
+    graph = records_to_tocumg(
+        graph_id="annotated_chain",
+        colors=[{"color_id": "0", "namespace": "sample", "value": "taxon_1"}],
+        nodes=[
+            {"id": "A", "sequence": "ACGTACGT", "colors": [0], "coverage": 10.0},
+            {"id": "B", "sequence": "TTGGTTGG", "colors": [0], "coverage": 10.0},
+            {"id": "C", "sequence": "GGCCAAGG", "colors": [0], "coverage": 10.0},
+        ],
+        links=[
+            {"id": "eAB", "source": "A", "target": "B", "colors": [0], "coverage": 10.0},
+            {"id": "eBC", "source": "B", "target": "C", "colors": [0], "coverage": 10.0},
+        ],
+    )
+    for link in graph.cdbg.links:
+        link.overlap = 0
+    left = graph.unitig_id_for_member("A")
+    meta = graph.cdbg.metadata
+    annotate_cdbg(
+        graph.cdbg,
+        namespace="sample",
+        feature="cov",
+        target_type="node",
+        dtype="float64",
+        kind="scalar",
+        values={left: 1.5},
+        provenance={
+            "source": "test",
+            "method": "manual",
+            "version": "1",
+            "parameters": {},
+            "parent_graph_id": meta["graph_id"],
+            "parent_schema_version": str(meta["schema_version"]),
+            "parent_contract_version": str(meta["contract_version"]),
+        },
+    )
+    copies = {"n": 0}
+    original = __import__("copy").deepcopy
+
+    def counted(value, memo=None):
+        if isinstance(value, list) and value and hasattr(value[0], "target_ids") and hasattr(value[0], "namespace"):
+            copies["n"] += 1
+        return original(value) if memo is None else original(value, memo)
+
+    monkeypatch.setattr("bubbleblower.edits.copy.deepcopy", counted)
+    compacted = compact_same_colour(graph)
+    assert len(compacted.cdbg.unitigs) == 1
+    assert copies["n"] == 2
+    assert list(compacted.cdbg.annotations[0].target_ids) == [compacted.cdbg.unitigs[0].unitig_id]
+    assert float(compacted.cdbg.annotations[0].values[0]) == 1.5
