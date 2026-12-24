@@ -335,10 +335,27 @@ def test_adjacent_merge_keeps_node_annotation_and_rolls_back() -> None:
         },
     )
     merged, edit = merge_adjacent(graph, "eAB", union_colours=True)
-    assert list(merged.cdbg.annotations[0].target_ids) == [merged.cdbg.unitigs[0].unitig_id]
+    assert list(_annotation(merged).target_ids) == [merged.cdbg.unitigs[0].unitig_id]
+    assert float(_annotation(merged).values[0]) == 1.5
     restored = revert(merged, edit)
-    assert list(restored.cdbg.annotations[0].target_ids) == [left]
-    assert float(restored.cdbg.annotations[0].values[0]) == 1.5
+    assert list(_annotation(restored).target_ids) == [left]
+    assert float(_annotation(restored).values[0]) == 1.5
+
+
+def _find_annotation(graph, *, namespace: str = "sample", feature: str = "cov"):
+    matches = [
+        layer
+        for layer in graph.cdbg.annotations
+        if layer.namespace == namespace and layer.feature == feature
+    ]
+    assert len(matches) <= 1, f"expected at most one {namespace}:{feature} layer, got {len(matches)}"
+    return matches[0] if matches else None
+
+
+def _annotation(graph, *, namespace: str = "sample", feature: str = "cov"):
+    layer = _find_annotation(graph, namespace=namespace, feature=feature)
+    assert layer is not None, f"missing annotation layer {namespace}:{feature}"
+    return layer
 
 
 def _annotate(graph, *, feature, target_type, values):
@@ -372,11 +389,12 @@ def test_adjacent_merge_keeps_source_annotation_regardless_of_row_order() -> Non
     right = graph.unitig_id_for_member("B")
     _annotate(graph, feature="cov", target_type="node", values={right: 9.0, left: 1.5})
     merged, _edit = merge_adjacent(graph, "eAB", union_colours=True)
-    assert float(merged.cdbg.annotations[0].values[0]) == 1.5
-    graph.cdbg.annotations[0].target_ids = graph.cdbg.annotations[0].target_ids[::-1]
-    graph.cdbg.annotations[0].values = graph.cdbg.annotations[0].values[::-1]
+    assert float(_annotation(merged).values[0]) == 1.5
+    layer = _annotation(graph)
+    layer.target_ids = layer.target_ids[::-1]
+    layer.values = layer.values[::-1]
     merged_rev, _edit = merge_adjacent(graph, "eAB", union_colours=True)
-    assert float(merged_rev.cdbg.annotations[0].values[0]) == 1.5
+    assert float(_annotation(merged_rev).values[0]) == 1.5
 
 
 @pytest.mark.mandatory
@@ -385,11 +403,11 @@ def test_adjacent_merge_drops_edge_annotation_and_rolls_back() -> None:
     original = semantic_signature(graph)
     _annotate(graph, feature="cov", target_type="edge", values={"eAB": 3.0})
     merged, edit = merge_adjacent(graph, "eAB", union_colours=True)
-    assert merged.cdbg.annotations == []
+    assert _find_annotation(merged) is None
     restored = revert(merged, edit)
     assert semantic_signature(restored) == original
-    assert list(restored.cdbg.annotations[0].target_ids) == ["eAB"]
-    assert float(restored.cdbg.annotations[0].values[0]) == 3.0
+    assert list(_annotation(restored).target_ids) == ["eAB"]
+    assert float(_annotation(restored).values[0]) == 3.0
 
 
 @pytest.mark.mandatory
@@ -420,8 +438,8 @@ def test_adjacent_merge_keeps_surviving_edge_annotation_with_unitig_id() -> None
     _annotate(graph, feature="cov", target_type="edge", values={right: 4.0})
     merged, _edit = merge_adjacent(graph, "eAB", union_colours=True)
     assert right in {link.link_id for link in merged.cdbg.links}
-    assert list(merged.cdbg.annotations[0].target_ids) == [right]
-    assert float(merged.cdbg.annotations[0].values[0]) == 4.0
+    assert list(_annotation(merged).target_ids) == [right]
+    assert float(_annotation(merged).values[0]) == 4.0
 
 
 @pytest.mark.mandatory
@@ -442,8 +460,8 @@ def test_adjacent_merge_keeps_full_annotation_id_when_unitig_ids_are_short() -> 
     _annotate(graph, feature="cov", target_type="node", values={"a": 1.5})
     merged, _edit = merge_adjacent(graph, "eAB", union_colours=True)
     new_id = merged.cdbg.unitigs[0].unitig_id
-    assert list(merged.cdbg.annotations[0].target_ids) == [new_id]
-    assert len(str(merged.cdbg.annotations[0].target_ids[0])) == len(new_id)
+    assert list(_annotation(merged).target_ids) == [new_id]
+    assert len(str(_annotation(merged).target_ids[0])) == len(new_id)
 
 
 @pytest.mark.mandatory
@@ -451,10 +469,10 @@ def test_bubble_merge_keeps_node_annotation_and_rolls_back() -> None:
     graph, left, right = _same_sequence_strain()
     _annotate(graph, feature="cov", target_type="node", values={right: 4.0, left: 2.0})
     merged, edit = merge_instances(graph, [left, right], left)
-    assert list(merged.cdbg.annotations[0].target_ids) == [left]
-    assert float(merged.cdbg.annotations[0].values[0]) == 2.0
+    assert list(_annotation(merged).target_ids) == [left]
+    assert float(_annotation(merged).values[0]) == 2.0
     restored = revert(merged, edit)
-    assert set(restored.cdbg.annotations[0].target_ids.tolist()) == {left, right}
+    assert set(_annotation(restored).target_ids.tolist()) == {left, right}
 
 
 @pytest.mark.mandatory
@@ -582,8 +600,8 @@ def test_failed_inplace_merge_leaves_the_graph_unchanged(monkeypatch) -> None:
     link_order = [link.link_id for link in graph.cdbg.links]
     coverage_order = list(graph.node_coverage)
     lineage_order = list(graph.lineage)
-    annotation_ids = list(graph.cdbg.annotations[0].target_ids)
-    annotation_values = [float(value) for value in graph.cdbg.annotations[0].values]
+    annotation_ids = list(_annotation(graph).target_ids)
+    annotation_values = [float(value) for value in _annotation(graph).values]
     calls = {"n": 0}
     real = AssemblyGraph.validate
 
@@ -602,5 +620,22 @@ def test_failed_inplace_merge_leaves_the_graph_unchanged(monkeypatch) -> None:
     assert [link.link_id for link in graph.cdbg.links] == link_order
     assert list(graph.node_coverage) == coverage_order
     assert list(graph.lineage) == lineage_order
-    assert list(graph.cdbg.annotations[0].target_ids) == annotation_ids
-    assert [float(value) for value in graph.cdbg.annotations[0].values] == annotation_values
+    assert list(_annotation(graph).target_ids) == annotation_ids
+    assert [float(value) for value in _annotation(graph).values] == annotation_values
+
+
+@pytest.mark.mandatory
+def test_adjacent_merge_preserves_sample_annotation_alongside_cfa_layer() -> None:
+    graph = _adjacent_pair()
+    left = graph.unitig_id_for_member("A")
+    _annotate(graph, feature="cov", target_type="node", values={left: 2.25})
+    assert any(layer.namespace == "cfa" for layer in graph.cdbg.annotations)
+    merged, edit = merge_adjacent(graph, "eAB", union_colours=True)
+    sample_merged = _annotation(merged, namespace="sample", feature="cov")
+    assert list(sample_merged.target_ids) == [merged.cdbg.unitigs[0].unitig_id]
+    assert float(sample_merged.values[0]) == 2.25
+    restored = revert(merged, edit)
+    sample_restored = _annotation(restored, namespace="sample", feature="cov")
+    assert list(sample_restored.target_ids) == [left]
+    assert float(sample_restored.values[0]) == 2.25
+    assert any(layer.namespace == "cfa" for layer in restored.cdbg.annotations)
