@@ -27,3 +27,6 @@ version = { file = "VERSION" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+bubbleblower = ["data/*.json"]
