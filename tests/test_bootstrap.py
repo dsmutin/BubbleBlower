@@ -344,3 +344,15 @@ def test_link_junction_key_no_dinucleotide_collapse_on_bench(tmp_path: Path) -> 
     assert all(len(key) > 2 for key in keys)
     # 50-bubble bench has >100 distinct junctions; must not collapse to <=16 dinucleotides
     assert len(set(keys)) >= 100
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+def test_bootstrap_accepts_links_without_orientation(missing) -> None:
+    """A CDBG link with no orientation is read as ++ and bootstrap completes (#1309)."""
+    graph = error_bubble()
+    baseline = run_bootstrap(graph, replicates=2, axes=("reads",), search="greedy", seed=1, max_iterations=4)
+    for link in graph.cdbg.links:
+        link.orientation = missing
+    result = run_bootstrap(graph, replicates=2, axes=("reads",), search="greedy", seed=1, max_iterations=4)
+    assert result.link_rows == baseline.link_rows
+    assert result.contig_rows == baseline.contig_rows

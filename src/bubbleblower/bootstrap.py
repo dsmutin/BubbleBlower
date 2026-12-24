@@ -296,6 +296,11 @@ def _run_one_replicate(payload: dict) -> BootstrapReplicateSummary:
         else:
             graph = _resample_coverage(graph, rng)
 
+    # A CDBG link without an orientation means ++ (see graph.normalize_orientation).
+    for link in graph.cdbg.links:
+        if link.orientation is None or link.orientation == "":
+            link.orientation = "++"
+
     initial_graph = graph.copy()
     if search == "mcmc":
         found: SearchResult = mcmc_search(
