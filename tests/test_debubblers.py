@@ -293,5 +293,7 @@ def test_compact_same_colour_snapshots_annotations_once_per_merge(monkeypatch) -
     compacted = compact_same_colour(graph)
     assert len(compacted.cdbg.unitigs) == 1
     assert copies["n"] == 2
-    assert list(compacted.cdbg.annotations[0].target_ids) == [compacted.cdbg.unitigs[0].unitig_id]
-    assert float(compacted.cdbg.annotations[0].values[0]) == 1.5
+    sample_layers = [a for a in compacted.cdbg.annotations if a.namespace == "sample" and a.feature == "cov"]
+    assert len(sample_layers) == 1
+    assert list(sample_layers[0].target_ids) == [compacted.cdbg.unitigs[0].unitig_id]
+    assert float(sample_layers[0].values[0]) == 1.5

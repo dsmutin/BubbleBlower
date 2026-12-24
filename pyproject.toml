@@ -10,7 +10,7 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
 # MetaMetro is a required runtime dependency, not on PyPI, and is installed from
-# its pinned commit (1c78ec9, v0.30.8) through environment.yml. `bubbleblower
+# its pinned commit (1c7198e, v0.37.0) through environment.yml. `bubbleblower
 # --version` does not import MetaMetro. Resolving a graph does.
 dependencies = [
     "numpy>=2.5",
