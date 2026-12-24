@@ -91,7 +91,8 @@ def _walk(link_id: str, node: Oriented, source: Oriented, outgoing, indeg, outde
 def _signature(graph: AssemblyGraph, source: Oriented, sink: Oriented, branches) -> str:
     tokens = [sequence_hash(_oriented_sequence(graph, source)), sequence_hash(_oriented_sequence(graph, sink))]
     for path, links in branches:
-        text = "".join(_oriented_sequence(graph, node) for node in path) if path else links[0]
+        # An empty branch is a direct link; its id must not enter the signature.
+        text = "".join(_oriented_sequence(graph, node) for node in path) if path else ""
         tokens.append(sequence_hash(text))
     return hashlib.sha256("|".join(tokens).encode("ascii")).hexdigest()[:16]
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from bubbleblower.graph import AssemblyGraph
+from bubbleblower.graph import AssemblyGraph, normalize_orientation
 
 _RC = str.maketrans("ACGTNacgtn", "TGCANtgcan")
 
@@ -28,9 +28,8 @@ def contig_sequences(graph: AssemblyGraph) -> list[tuple[str, str]]:
     outgoing: dict[tuple[str, str], list] = {(unitig_id, strand): [] for unitig_id in sequences for strand in "+-"}
     indeg = {(unitig_id, strand): 0 for unitig_id in sequences for strand in "+-"}
     for link in graph.cdbg.links:
-        if len(link.orientation) != 2:
-            raise ValueError(f"link {link.link_id} orientation must be two characters")
-        source_strand, target_strand = link.orientation
+        orientation = normalize_orientation(link.orientation)
+        source_strand, target_strand = orientation
         outgoing[(link.source, source_strand)].append(link)
         indeg[(link.target, target_strand)] += 1
     starts = [
@@ -56,7 +55,7 @@ def contig_sequences(graph: AssemblyGraph) -> list[tuple[str, str]]:
         while len(outgoing[(node, strand)]) == 1:
             link = outgoing[(node, strand)][0]
             nxt = link.target
-            nxt_strand = link.orientation[1]
+            nxt_strand = normalize_orientation(link.orientation)[1]
             if indeg[(nxt, nxt_strand)] != 1 or nxt in seen:
                 break
             if link.overlap is None:
