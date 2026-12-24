@@ -16,7 +16,7 @@ Check a box only after mandatory tests pass. This is the implementation contract
 - [x] Cut one unsupported low-coverage link with `cut_link` (`edit_type` `debranch`). Search proposes the cut even when no bubble is present. The cut penalty and the per-run limit are recorded with the result. (VERSION 0.17.14)
 - [ ] A split partitions that node's colour: a binary 0/1 mask, or a gradual weight in `[0, 1]`, chosen by the method and by whether the colour channel is a mask or a score
 - [x] A launch criterion chooses merge versus split. `choose_launch_action` returns `merge`, `split`, or `none` for one bubble. Search uses that decision: `merge` proposes a pop and a colour-union merge, `split` proposes only a split, and `none` proposes no edit. A split gets a colour mask when branch colours differ from the shared node. Bayesian posteriors `coverage` and `multimodal` feed that decision. They are not a trained model
-- [ ] An ML launch criterion on a CGT (NumPy GCN or PyG GCN from MetaMetro). Not implemented. `kmer_divergence` and `colour_topology` are fixed thresholds, not a trained model
+- [x] An ML launch criterion on a CGT (NumPy GCN or PyG GCN from MetaMetro): `bubbleblower.ml_launch.classify_bubbles_gcn` wired into `search` (`mode='gcn'` / `'gcn_numpy'` / `'gcn_pyg'`) without target-taxon leakage into `X_node`/`X_edge`/colour channels (#287, VERSION 0.18.0)
 - [ ] Train debubblers on MetaMetro benches and check them on initial MEGAHIT graphs (k21 FASTG plus bubble_seq.fa) from half_strains, low75, low75half, high100, heldout_genera. Uses the ML launch criterion above
 - [ ] Cap debubbler edits at the first-pass decision count in the library. Today the cap lives only in `examples/half/score_*`; the library default is `max(8, 3 × bubbles)` (`debubblers.py`)
 
@@ -92,7 +92,6 @@ These are absent. Do not treat the lines above as done.
 - Two bubble unitigs merge only when their sequences match. Different branch sequences are not concatenated.
 - `split_instance` can partition colour with a binary mask or a weight in `[0, 1]`. Search passes a binary mask when branch colours differ from the shared node, and otherwise copies the original colours onto every piece. It does not yet choose mask versus weight from the colour channel type.
 - The launch action `merge` proposes a pop and a colour-union merge. `kmer_divergence` and `colour_topology` are fixed thresholds.
-- No trained launch criterion. The MetaMetro NumPy GCN and the PyTorch Geometric GCN are not called.
 - No comparison of those two edits with assembler bubble removal on AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime, and no pinned reproducible run of that comparison.
 - The 50-bubble AMBER F1 run uses CFA fixture labels. It does not use the taxid assigned to each read before metagenome generation.
 - Accepted edits still allocate unitig records on the ToCUMG. They do not go through MetaMetro `EditProposal`.

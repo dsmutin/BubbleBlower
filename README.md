@@ -25,7 +25,7 @@ Graph-only modes `kmer_divergence` and `colour_topology` are fixed thresholds on
 
 ## What the implementation is expected to do
 
-The implemented launch criterion is `choose_launch_action`. A `merge` decision can pop a branch or merge two unitigs and union their colours. Two bubble unitigs merge only when their sequences match. A split can partition colour with a binary 0/1 mask or a weight in `[0, 1]`. An ML criterion on the MetaMetro GCN (NumPy or PyTorch Geometric) is not implemented.
+The implemented launch criterion is `choose_launch_action`. A `merge` decision can pop a branch or merge two unitigs and union their colours. Two bubble unitigs merge only when their sequences match. A split can partition colour with a binary 0/1 mask or a weight in `[0, 1]`. An ML launch criterion (`bubbleblower.ml_launch.classify_bubbles_gcn`, `mode='gcn'` / `'gcn_numpy'` / `'gcn_pyg'` in `search`) runs MetaMetro's NumPy or PyTorch Geometric GCN (`metametro.contracts.ds.run_ds`) on a target-leak-free CGT (`X_node`, `X_edge`, and colour channels exclude ground-truth `taxon`/`truth`/`gold`/`target` namespaces).
 
 Debubbling with those edits is to be compared with the assembler's own bubble removal on AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime, from pinned inputs. That comparison is not in the tree. The synthetic benchmark (`examples/benchmark/run.py`, seed 42) scores AMBER F1 on 50 fixture bubbles. Its colours are labels on the CFA, not taxids assigned before read simulation. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

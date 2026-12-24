@@ -18,6 +18,7 @@ from bubbleblower.detect import Bubble, detect_bubbles
 from bubbleblower.edits import Edit, cut_link, merge_adjacent, merge_instances, pop_branch, split_instance
 from bubbleblower.features import extract_features
 from bubbleblower.graph import AssemblyGraph, normalize_orientation
+from bubbleblower.ml_launch import GCN_MODES, classify_bubbles_gcn
 from bubbleblower.score import Score, score_graph
 
 # Soft weight: classifier informs the optimiser, it does not pop.
@@ -291,6 +292,9 @@ def _bubble_key(bubble: Bubble) -> BubbleKey:
 
 
 def _classify_map(graph: AssemblyGraph, bubbles: list[Bubble], mode: str) -> dict[BubbleKey, Posterior]:
+    if mode in GCN_MODES:
+        posteriors_by_id, _ = classify_bubbles_gcn(graph, bubbles, backend=GCN_MODES[mode])
+        return {_bubble_key(bubble): posteriors_by_id[bubble.bubble_id] for bubble in bubbles}
     return {
         _bubble_key(bubble): classify_bubble(extract_features(graph, bubble), mode=mode)
         for bubble in bubbles
@@ -303,6 +307,9 @@ def _launch_map(
     posteriors: dict[BubbleKey, Posterior],
     mode: str,
 ) -> dict[BubbleKey, LaunchDecision]:
+    if mode in GCN_MODES:
+        _, decisions_by_id = classify_bubbles_gcn(graph, bubbles, backend=GCN_MODES[mode])
+        return {_bubble_key(bubble): decisions_by_id[bubble.bubble_id] for bubble in bubbles}
     return {
         _bubble_key(bubble): choose_launch_action(
             extract_features(graph, bubble),
@@ -311,6 +318,23 @@ def _launch_map(
         )
         for bubble in bubbles
     }
+
+
+def _classify_and_launch(
+    graph: AssemblyGraph,
+    bubbles: list[Bubble],
+    mode: str,
+) -> tuple[dict[BubbleKey, Posterior], dict[BubbleKey, LaunchDecision]]:
+    if mode in GCN_MODES:
+        posteriors_by_id, decisions_by_id = classify_bubbles_gcn(
+            graph, bubbles, backend=GCN_MODES[mode]
+        )
+        return (
+            {_bubble_key(bubble): posteriors_by_id[bubble.bubble_id] for bubble in bubbles},
+            {_bubble_key(bubble): decisions_by_id[bubble.bubble_id] for bubble in bubbles},
+        )
+    posteriors = _classify_map(graph, bubbles, mode)
+    return posteriors, _launch_map(graph, bubbles, posteriors, mode)
 
 
 def _stamp_parents(bubbles: list[Bubble], parent_id: str | None) -> list[Bubble]:
@@ -712,8 +736,7 @@ def greedy_search(
                 break
             continue
         bubbles = detect_bubbles(current)
-        posteriors = _classify_map(current, bubbles, mode)
-        decisions = _launch_map(current, bubbles, posteriors, mode)
+        posteriors, decisions = _classify_and_launch(current, bubbles, mode)
         if iteration == 0:
             result.bubbles = bubbles
             result.posteriors = [posteriors[_bubble_key(bubble)] for bubble in bubbles]
@@ -898,10 +921,10 @@ def beam_search(
         "bridge_rule": "refuse a cut that leaves a covered unitig with no links",
     }
     bubbles = detect_bubbles(start)
-    start_posteriors = _classify_map(start, bubbles, mode)
+    start_posteriors, start_decisions = _classify_and_launch(start, bubbles, mode)
     result.bubbles = bubbles
     result.posteriors = list(start_posteriors.values())
-    result.launch_decisions = list(_launch_map(start, bubbles, start_posteriors, mode).values())
+    result.launch_decisions = list(start_decisions.values())
     for iteration in range(max_iterations):
         if _deadline(max_runtime_s, started):
             break
@@ -911,8 +934,7 @@ def beam_search(
             base = scores[-1]
             pool.append((base.total, state_id, parent_id, state, edits, scores, None))
             state_bubbles = detect_bubbles(state)
-            posteriors = _classify_map(state, state_bubbles, mode)
-            decisions = _launch_map(state, state_bubbles, posteriors, mode)
+            posteriors, decisions = _classify_and_launch(state, state_bubbles, mode)
             seen_adjacent: set[tuple[str, ...]] = set()
             cached = _cached_proposals(proposal_cache, state)
             kept_children: list = [] if cached is None else cached[1]
@@ -1088,9 +1110,9 @@ def mcmc_search(
         "bridge_rule": "refuse a cut that leaves a covered unitig with no links",
     }
     result.bubbles = detect_bubbles(current)
-    start_posteriors = _classify_map(current, result.bubbles, mode)
+    start_posteriors, start_decisions = _classify_and_launch(current, result.bubbles, mode)
     result.posteriors = list(start_posteriors.values())
-    result.launch_decisions = list(_launch_map(current, result.bubbles, start_posteriors, mode).values())
+    result.launch_decisions = list(start_decisions.values())
     best = current.copy()
     best_score = current_score.total
     best_edits: list[Edit] = []
@@ -1102,8 +1124,7 @@ def mcmc_search(
         if _deadline(max_runtime_s, started):
             break
         bubbles = detect_bubbles(current)
-        posteriors = _classify_map(current, bubbles, mode)
-        decisions = _launch_map(current, bubbles, posteriors, mode)
+        posteriors, decisions = _classify_and_launch(current, bubbles, mode)
         cached = _cached_proposals(proposal_cache, current)
         if cached is not None:
             proposals = list(cached[1])
