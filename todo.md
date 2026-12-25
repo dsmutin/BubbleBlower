@@ -94,6 +94,6 @@ These are absent. Do not treat the lines above as done.
 - The launch action `merge` proposes a pop and a colour-union merge. `kmer_divergence` and `colour_topology` are fixed thresholds.
 - No comparison of those two edits with assembler bubble removal on AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime, and no pinned reproducible run of that comparison.
 - The 50-bubble AMBER F1 run uses CFA fixture labels. It does not use the taxid assigned to each read before metagenome generation.
-- Accepted edits still allocate unitig records on the ToCUMG. They do not go through MetaMetro `EditProposal`.
 - `examples/reads/run.py` adopts the MetaMetro ToCUMG. That graph has no simple bubble.
 - [x] Pin MetaMetro 0.30.8 (1c78ec9) (VERSION 0.16.24)
+- [x] Route accepted edits (`pop_branch`, `cut_link`, `merge_adjacent`, `merge_instances`, `split_unitig_boundary`, `split_instance`) through MetaMetro `EditProposal` (#299) (VERSION 0.20.0). Note: MetaMetro 0.37.0 has no `duplicate_unitig` operation, so `duplicate_instance` and repeat-copy allocation inside `split_instance` still allocate cloned unitig records before `apply_edit_proposal`, and `split_instance` restores original `link_id`s after `apply_edit_proposal` to preserve `read_support` and carried CFA edge annotations (so `metametro.validate_edit_application` holds on the raw `apply_edit_proposal` output before `link_id` restoration).
