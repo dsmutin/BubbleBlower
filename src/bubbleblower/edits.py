@@ -7,14 +7,25 @@ Inverse edits restore sequence, topology, colours, coverage, and provenance.
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from metametro.formats.cdbg.model import Link, NodeMap, Unitig
+from metametro.edits import (
+    EditProposal,
+    GraphEdit,
+    apply_edit_proposal,
+    validate_edit_application,
+    validate_edit_proposal,
+)
+from metametro.formats.cdbg.model import Cdbg, Link, NodeMap, Unitig
 
+from bubbleblower import __version__ as _BUBBLEBLOWER_VERSION
 from bubbleblower.detect import Bubble
 from bubbleblower.graph import AssemblyGraph, normalize_orientation, sequence_hash
+
+PROPOSAL_SOURCE = "bubbleblower"
+PROPOSAL_MODEL_ID = "bubbleblower"
 
 
 @dataclass
@@ -28,6 +39,160 @@ class Edit:
     reason: str
     payload: dict = field(default_factory=dict)
     bubble_id: str | None = None
+    proposal: EditProposal | None = None
+
+
+def _graph_edit(
+    edit_id: str,
+    operation: str,
+    target: str,
+    *,
+    secondary_target: str | None = None,
+    parameters: dict | None = None,
+    reason: str,
+    confidence: float = 1.0,
+) -> GraphEdit:
+    return GraphEdit(
+        edit_id=edit_id,
+        operation=operation,
+        target=target,
+        secondary_target=secondary_target,
+        parameters=dict(parameters or {}),
+        reason=reason,
+        confidence=float(confidence),
+        model_id=PROPOSAL_MODEL_ID,
+        model_version=_BUBBLEBLOWER_VERSION,
+    )
+
+
+def _snapshot_provenance(cdbg: Cdbg) -> dict:
+    return {
+        "graph_id": cdbg.metadata.get("graph_id"),
+        "compaction": cdbg.metadata.get("compaction"),
+        "edit_provenance": copy.deepcopy(cdbg.metadata.get("edit_provenance")),
+        "annotation_provenances": [
+            copy.deepcopy(layer.provenance) for layer in getattr(cdbg, "annotations", [])
+        ],
+    }
+
+
+def _retarget_layer_graph_id(layer, graph_id: str):
+    parameters = dict(layer.provenance.parameters)
+    parameters.setdefault("previous_parent_graph_id", layer.provenance.parent_graph_id)
+    provenance = replace(layer.provenance, parent_graph_id=graph_id, parameters=parameters)
+    return replace(layer, provenance=provenance)
+
+
+def _restore_provenance(cdbg: Cdbg, provenance: dict | None) -> None:
+    if provenance is None:
+        return
+    graph_id = provenance.get("graph_id")
+    if graph_id is None:
+        cdbg.metadata.pop("graph_id", None)
+    else:
+        cdbg.metadata["graph_id"] = graph_id
+    compaction = provenance.get("compaction")
+    if compaction is None:
+        cdbg.metadata.pop("compaction", None)
+    else:
+        cdbg.metadata["compaction"] = compaction
+    edit_prov = provenance.get("edit_provenance")
+    if edit_prov is None:
+        cdbg.metadata.pop("edit_provenance", None)
+    else:
+        cdbg.metadata["edit_provenance"] = copy.deepcopy(edit_prov)
+    if getattr(cdbg, "annotations", None):
+        saved_provs = provenance.get("annotation_provenances")
+        if saved_provs is not None and len(saved_provs) == len(cdbg.annotations):
+            cdbg.annotations = [
+                replace(layer, provenance=copy.deepcopy(saved_prov))
+                for layer, saved_prov in zip(cdbg.annotations, saved_provs)
+            ]
+        elif graph_id is not None:
+            cdbg.annotations = [
+                replace(layer, provenance=replace(layer.provenance, parent_graph_id=str(graph_id)))
+                for layer in cdbg.annotations
+            ]
+
+
+def _is_carried_cfa_layer(layer) -> bool:
+    return layer.namespace == "cfa" and layer.provenance.method == "cfa_to_cdbg"
+
+
+def _apply_proposal(cdbg: Cdbg, proposal: EditProposal) -> Cdbg:
+    """Apply ``proposal`` via MetaMetro, keeping caller node/edge layers for retargeting."""
+    carried = []
+    caller = []
+    for layer in getattr(cdbg, "annotations", []):
+        if layer.target_type in {"node", "edge"} and not _is_carried_cfa_layer(layer):
+            caller.append(layer)
+        else:
+            carried.append(layer)
+    staged = copy.copy(cdbg)
+    staged.annotations = carried
+    if staged.metadata.get("compaction") == "identity" and any(
+        edit.operation == "merge_unitigs" for edit in proposal.edits
+    ):
+        staged.metadata = dict(staged.metadata)
+        staged.metadata["compaction"] = "unitig"
+    edited = apply_edit_proposal(proposal, staged)
+    if caller:
+        new_graph_id = str(edited.metadata.get("graph_id", ""))
+        edited.annotations.extend(
+            _retarget_layer_graph_id(copy.deepcopy(layer), new_graph_id) for layer in caller
+        )
+    return edited
+
+
+def _restore_preserved_edge_cfa_annotations(
+    cdbg: Cdbg,
+    saved_annotations: list,
+    preserved_link_ids: set[str],
+) -> None:
+    """Re-attach carried CFA edge annotation rows for link ids preserved across split_instance."""
+    import numpy as np
+
+    new_graph_id = str(cdbg.metadata.get("graph_id", ""))
+    by_key = {
+        (layer.namespace, layer.feature, layer.target_type): idx
+        for idx, layer in enumerate(cdbg.annotations)
+    }
+    for saved in saved_annotations:
+        if saved.target_type != "edge" or not _is_carried_cfa_layer(saved):
+            continue
+        saved_ids = list(saved.target_ids)
+        keep_indices = [i for i, tid in enumerate(saved_ids) if tid in preserved_link_ids]
+        if not keep_indices:
+            continue
+        key = (saved.namespace, saved.feature, saved.target_type)
+        if key in by_key:
+            current = cdbg.annotations[by_key[key]]
+            existing = set(current.target_ids.tolist())
+            add_indices = [i for i in keep_indices if saved_ids[i] not in existing]
+            if not add_indices:
+                continue
+            merged_ids = np.concatenate(
+                [current.target_ids, saved.target_ids[add_indices]]
+            )
+            merged_vals = np.concatenate(
+                [current.values, saved.values[add_indices]]
+            )
+            cdbg.annotations[by_key[key]] = replace(
+                current,
+                target_ids=merged_ids,
+                values=merged_vals,
+            )
+        else:
+            rebuilt = replace(
+                copy.deepcopy(saved),
+                target_ids=saved.target_ids[keep_indices].copy(),
+                values=saved.values[keep_indices].copy(),
+            )
+            cdbg.annotations.append(_retarget_layer_graph_id(rebuilt, new_graph_id))
+
+
+def _added_link_id(proposal: EditProposal, edit: GraphEdit) -> str:
+    return f"l_{proposal.proposal_id}_{edit.edit_id}"
 
 
 def _remember(graph: AssemblyGraph, edit_type: str) -> str:
@@ -166,10 +331,11 @@ def _with_twins(graph: AssemblyGraph, link_ids: tuple[str, ...]) -> tuple[str, .
 
 
 def pop_branch(graph: AssemblyGraph, bubble: Bubble, branch_index: int) -> tuple[AssemblyGraph, Edit]:
-    """Remove one bubble branch. Source and sink coverage stay as observed.
+    """Remove one bubble branch via a MetaMetro ``EditProposal``.
 
-    Each branch link goes together with its reverse-complement twin, so a pop
-    on a graph that stores both strands (MEGAHIT) leaves no dangling link.
+    Source and sink coverage stay as observed. Each branch link goes together
+    with its reverse-complement twin, so a pop on a graph that stores both
+    strands (MEGAHIT) leaves no dangling link.
     """
     if branch_index < 0 or branch_index >= len(bubble.branches):
         raise IndexError(branch_index)
@@ -177,39 +343,67 @@ def pop_branch(graph: AssemblyGraph, bubble: Bubble, branch_index: int) -> tuple
     branch = bubble.branches[branch_index]
     removed_ids = set(branch.path)
     branch_links = _with_twins(updated, tuple(branch.links))
-    link_ids = set(branch_links)
+    all_links = tuple(
+        dict.fromkeys(
+            [
+                *branch_links,
+                *(
+                    link.link_id
+                    for link in updated.cdbg.links
+                    if link.source in removed_ids or link.target in removed_ids
+                ),
+            ]
+        )
+    )
     payload = {
         "unitigs": [copy.deepcopy(updated.unitig(unitig_id)) for unitig_id in branch.path],
-        "links": [copy.deepcopy(updated.link(link_id)) for link_id in branch_links],
+        "links": [copy.deepcopy(updated.link(link_id)) for link_id in all_links],
         "mapping": [
             copy.deepcopy(row) for row in updated.cdbg.mapping if row.unitig_id in removed_ids
         ],
         "node_coverage": {unitig_id: updated.node_coverage[unitig_id] for unitig_id in branch.path},
-        "link_coverage": {link_id: updated.link_coverage[link_id] for link_id in branch_links},
+        "link_coverage": {link_id: updated.link_coverage[link_id] for link_id in all_links},
         "lineage": {unitig_id: dict(updated.lineage[unitig_id]) for unitig_id in branch.path},
         "colour_weights": {
             unitig_id: copy.deepcopy(updated.colour_weights[unitig_id])
             for unitig_id in branch.path
             if unitig_id in updated.colour_weights
         },
+        "annotations": _snapshot_annotations(updated),
+        "provenance": _snapshot_provenance(updated.cdbg),
     }
-    updated.cdbg.unitigs = [unitig for unitig in updated.cdbg.unitigs if unitig.unitig_id not in removed_ids]
-    updated.cdbg.links = [link for link in updated.cdbg.links if link.link_id not in link_ids]
-    updated.cdbg.mapping = [row for row in updated.cdbg.mapping if row.unitig_id not in removed_ids]
+    edit_id = _remember(updated, "pop")
+    reason = f"pop branch {branch_index} of {bubble.bubble_id}"
+    proposal_edits = [
+        _graph_edit(f"{edit_id}-re-{idx}", "remove_edge", link_id, reason=reason)
+        for idx, link_id in enumerate(all_links)
+    ]
+    proposal_edits.extend(
+        _graph_edit(f"{edit_id}-rn-{idx}", "remove_node", unitig_id, reason=reason)
+        for idx, unitig_id in enumerate(branch.path)
+    )
+    proposal = EditProposal(
+        proposal_id=edit_id,
+        edits=tuple(proposal_edits),
+        source=PROPOSAL_SOURCE,
+    )
+    updated.cdbg = _apply_proposal(updated.cdbg, proposal)
     for unitig_id in branch.path:
         updated.node_coverage.pop(unitig_id, None)
         updated.lineage.pop(unitig_id, None)
         updated.colour_weights.pop(unitig_id, None)
-    for link_id in branch_links:
+    for link_id in all_links:
         updated.link_coverage.pop(link_id, None)
+    _retarget_annotations(updated, removed_ids, None)
     edit = Edit(
-        edit_id=_remember(updated, "pop"),
+        edit_id=edit_id,
         edit_type="pop",
         source_ids=tuple(branch.path),
         target_ids=(),
-        reason=f"pop branch {branch_index} of {bubble.bubble_id}",
+        reason=reason,
         payload=payload,
         bubble_id=bubble.bubble_id,
+        proposal=proposal,
     )
     updated.validate()
     return updated, edit
@@ -228,6 +422,9 @@ def restore_pop(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     updated.lineage.update({key: dict(value) for key, value in edit.payload["lineage"].items()})
     for unitig_id, weights in edit.payload.get("colour_weights", {}).items():
         updated.colour_weights[unitig_id] = copy.deepcopy(weights)
+    if "annotations" in edit.payload:
+        updated.cdbg.annotations = copy.deepcopy(edit.payload["annotations"])
+    _restore_provenance(updated.cdbg, edit.payload.get("provenance"))
     updated.validate()
     return updated
 
@@ -238,6 +435,8 @@ def duplicate_instance(graph: AssemblyGraph, instance_id: str) -> tuple[Assembly
     Links stay on the original instance. Sequence hashes match; instance ids do not.
     """
     updated = graph.copy()
+    saved_annotations = _snapshot_annotations(updated)
+    saved_provenance = _snapshot_provenance(updated.cdbg)
     unitig = updated.unitig(instance_id)
     coverage = updated.node_coverage[instance_id]
     left = coverage / 2.0
@@ -263,6 +462,8 @@ def duplicate_instance(graph: AssemblyGraph, instance_id: str) -> tuple[Assembly
             "mapping": [
                 copy.deepcopy(row) for row in updated.cdbg.mapping if row.unitig_id == instance_id
             ],
+            "annotations": saved_annotations,
+            "provenance": saved_provenance,
         },
     )
     updated.validate()
@@ -328,43 +529,128 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
             if unitig_id in updated.colour_weights
         },
         "annotations": _snapshot_annotations(updated),
+        "provenance": _snapshot_provenance(updated.cdbg),
     }
     colours: set[int] = set()
     coverage = 0.0
     for unitig_id in ids:
         colours.update(updated.unitig(unitig_id).color_ids)
         coverage += updated.node_coverage[unitig_id]
+    remap = {unitig_id: target for unitig_id in others}
+    other_set = set(others)
+    edit_id = _remember(updated, "merge")
+    reason = f"merge {','.join(ids)}"
+    removed_links = [
+        link for link in updated.cdbg.links if link.source in other_set or link.target in other_set
+    ]
+    existing_target_links: dict[tuple[str, str, str], Link] = {}
+    for link in updated.cdbg.links:
+        if link.source in other_set or link.target in other_set:
+            continue
+        if link.source == target or link.target == target:
+            key = (link.source, link.target, normalize_orientation(link.orientation))
+            existing_target_links.setdefault(key, link)
+    proposal_edits: list[GraphEdit] = [
+        _graph_edit(f"{edit_id}-re-{idx}", "remove_edge", link.link_id, reason=reason)
+        for idx, link in enumerate(removed_links)
+    ]
+    proposal_edits.extend(
+        _graph_edit(f"{edit_id}-rn-{idx}", "remove_node", unitig_id, reason=reason)
+        for idx, unitig_id in enumerate(others)
+    )
+    planned_adds: dict[tuple[str, str, str], dict] = {}
+    extra_non_forward_adds: dict[tuple[str, str, str], dict] = {}
+    target_cov_bump: dict[str, float] = {}
+    target_color_bump: dict[str, set[int]] = {}
+    graph_type = str(updated.cdbg.metadata.get("graph_type", ""))
+    add_idx = 0
+    for link in removed_links:
+        new_source = remap.get(link.source, link.source)
+        new_target = remap.get(link.target, link.target)
+        orient = normalize_orientation(link.orientation)
+        key = (new_source, new_target, orient)
+        link_cov = updated.link_coverage[link.link_id]
+        if key in existing_target_links:
+            keeper = existing_target_links[key]
+            target_cov_bump[keeper.link_id] = target_cov_bump.get(keeper.link_id, 0.0) + link_cov
+            target_color_bump.setdefault(keeper.link_id, set(keeper.color_ids)).update(link.color_ids)
+        elif key in planned_adds:
+            planned_adds[key]["coverage"] += link_cov
+            planned_adds[key]["colors"].update(link.color_ids)
+        elif key in extra_non_forward_adds:
+            extra_non_forward_adds[key]["coverage"] += link_cov
+            extra_non_forward_adds[key]["colors"].update(link.color_ids)
+        else:
+            if orient == "++" or graph_type != "de_bruijn":
+                params: dict = {"orientation": orient}
+                if orient == "++" and link.overlap is not None:
+                    params["overlap"] = link.overlap
+                elif orient == "++" and graph_type == "de_bruijn" and isinstance(updated.cdbg.k, int):
+                    params["overlap"] = updated.cdbg.k - 1
+                ge = _graph_edit(
+                    f"{edit_id}-ae-{add_idx}",
+                    "add_edge",
+                    new_source,
+                    secondary_target=new_target,
+                    parameters=params,
+                    reason=reason,
+                )
+                add_idx += 1
+                proposal_edits.append(ge)
+                planned_adds[key] = {
+                    "edit": ge,
+                    "overlap": link.overlap,
+                    "colors": set(link.color_ids),
+                    "coverage": link_cov,
+                }
+            else:
+                extra_non_forward_adds[key] = {
+                    "source": new_source,
+                    "target": new_target,
+                    "orientation": orient,
+                    "overlap": link.overlap,
+                    "colors": set(link.color_ids),
+                    "coverage": link_cov,
+                }
+    proposal = EditProposal(
+        proposal_id=edit_id,
+        edits=tuple(proposal_edits),
+        source=PROPOSAL_SOURCE,
+    )
+    updated.cdbg = _apply_proposal(updated.cdbg, proposal)
+    link_by_id = {link.link_id: link for link in updated.cdbg.links}
+    for link_id, extra_cov in target_cov_bump.items():
+        updated.link_coverage[link_id] += extra_cov
+        link_by_id[link_id].color_ids = sorted(target_color_bump[link_id])
+    for info in planned_adds.values():
+        added_id = _added_link_id(proposal, info["edit"])
+        added_link = link_by_id[added_id]
+        added_link.color_ids = sorted(info["colors"])
+        added_link.overlap = info["overlap"]
+        updated.link_coverage[added_id] = info["coverage"]
+    for info in extra_non_forward_adds.values():
+        added_id = updated.alloc_link_id()
+        updated.cdbg.links.append(
+            Link(
+                link_id=added_id,
+                source=info["source"],
+                target=info["target"],
+                orientation=info["orientation"],
+                color_ids=sorted(info["colors"]),
+                overlap=info["overlap"],
+            )
+        )
+        updated.link_coverage[added_id] = info["coverage"]
+    for link in removed_links:
+        updated.link_coverage.pop(link.link_id, None)
     target_unitig = updated.unitig(target)
     target_unitig.color_ids = sorted(colours)
     for row in updated.cdbg.mapping:
         if row.unitig_id == target:
             row.color_ids = sorted(colours)
     updated.node_coverage[target] = coverage
-    remap = {unitig_id: target for unitig_id in others}
-    original_links = [copy.deepcopy(link) for link in updated.cdbg.links]
-    original_coverage = dict(updated.link_coverage)
-    remapped = {
-        link.link_id
-        for link in updated.cdbg.links
-        if link.source in remap or link.target in remap
-    }
-    for link in updated.cdbg.links:
-        if link.source in remap:
-            link.source = remap[link.source]
-        if link.target in remap:
-            link.target = remap[link.target]
-    before_ids = {link.link_id for link in updated.cdbg.links}
-    _collapse_parallel(updated, only_link_ids=remapped)
-    collapsed = before_ids - {link.link_id for link in updated.cdbg.links}
-    incident_ids = {link.link_id for link in snapshot["links"]}
-    snapshot["collapsed_links"] = [
-        link for link in original_links if link.link_id in collapsed and link.link_id not in incident_ids
-    ]
-    snapshot["collapsed_coverage"] = {
-        link_id: original_coverage[link_id]
-        for link_id in collapsed
-        if link_id not in incident_ids
-    }
+    snapshot["collapsed_links"] = []
+    snapshot["collapsed_coverage"] = {}
     inherited = [target]
     for unitig_id in ids:
         inherited.append(unitig_id)
@@ -373,16 +659,19 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
         if parent:
             inherited.append(parent)
     for unitig_id in others:
-        _drop_unitig(updated, unitig_id)
+        updated.node_coverage.pop(unitig_id, None)
+        updated.lineage.pop(unitig_id, None)
+        updated.colour_weights.pop(unitig_id, None)
     updated.lineage[target]["parent_instances"] = list(dict.fromkeys(inherited))
-    _retarget_annotations(updated, set(others), target, prefer=target)
+    _retarget_annotations(updated, other_set, target, prefer=target)
     edit = Edit(
-        edit_id=_remember(updated, "merge"),
+        edit_id=edit_id,
         edit_type="merge",
         source_ids=tuple(ids),
         target_ids=(target,),
-        reason=f"merge {','.join(ids)}",
+        reason=reason,
         payload=snapshot,
+        proposal=proposal,
     )
     updated.validate()
     return updated, edit
@@ -549,6 +838,7 @@ def merge_adjacent(
             if unitig_id in updated.colour_weights
         },
         "annotations": _snapshot_annotations(updated),
+        "provenance": _snapshot_provenance(updated.cdbg),
     }
     coverage = (updated.node_coverage[link.source] + updated.node_coverage[link.target]) / 2.0
     inplace_backup = None
@@ -583,6 +873,7 @@ def merge_adjacent(
             "lineage_order": list(updated.lineage),
             "colour_weights_order": list(updated.colour_weights),
             "annotations": snapshot["annotations"] if snapshot["annotations"] else None,
+            "provenance": snapshot["provenance"],
         }
     try:
         edit = _apply_adjacent_merge(
@@ -623,6 +914,7 @@ def _restore_inplace_merge(graph: AssemblyGraph, backup: dict) -> None:
     graph.cdbg.mapping = mapping
     if backup["annotations"] is not None:
         graph.cdbg.annotations = backup["annotations"]
+    _restore_provenance(graph.cdbg, backup.get("provenance"))
     graph.node_coverage = _ordered_restore(
         graph.node_coverage, backup["node_coverage"], backup["node_coverage_order"]
     )
@@ -654,13 +946,12 @@ def _apply_adjacent_merge(
     union_colours: bool,
     snapshot: dict,
 ) -> Edit:
-    """Mutate ``updated`` into the adjacent merge and return the edit record."""
-    new_id = _add_unitig(
-        updated,
-        sequence=joined,
-        color_ids=joined_colours,
-        coverage=coverage,
-        parent=link.source,
+    """Mutate ``updated`` into the adjacent merge via MetaMetro ``EditProposal``."""
+    edit_id = _remember(updated, "merge")
+    reason = (
+        f"merge adjacent union {link.source} {link.target}"
+        if union_colours
+        else f"merge adjacent {link.source} {link.target}"
     )
     twin_ids = {
         item.link_id
@@ -671,15 +962,61 @@ def _apply_adjacent_merge(
         and (item.orientation or "++") == _twin_orientation(link.orientation)
         and item.overlap == link.overlap
     }
-    for item in updated.cdbg.links:
-        if item.link_id == link_id or item.link_id in twin_ids:
-            continue
-        if item.source in touched:
-            item.source = new_id
-        if item.target in touched:
-            item.target = new_id
+    proposal_edits = [
+        _graph_edit(f"{edit_id}-rt-{idx}", "remove_edge", twin_id, reason=reason)
+        for idx, twin_id in enumerate(sorted(twin_id for twin_id in twin_ids if twin_id))
+    ]
+    proposal_edits.append(
+        _graph_edit(
+            f"{edit_id}-m",
+            "merge_unitigs",
+            link.source,
+            secondary_target=link.target,
+            parameters={"link_id": link_id},
+            reason=reason,
+        )
+    )
+    proposal = EditProposal(
+        proposal_id=edit_id,
+        edits=tuple(proposal_edits),
+        source=PROPOSAL_SOURCE,
+    )
+    extra_non_forward = [
+        item
+        for item in updated.cdbg.links
+        if item.link_id != link_id
+        and item.link_id not in twin_ids
+        and (item.source == link.source or item.target == link.target)
+    ]
+    empty_twins = {twin_id for twin_id in twin_ids if not twin_id}
+    if extra_non_forward or empty_twins:
+        staged_cdbg = copy.copy(updated.cdbg)
+        hidden = {item.link_id for item in extra_non_forward} | empty_twins
+        staged_cdbg.links = [item for item in updated.cdbg.links if item.link_id not in hidden]
+        edited_cdbg = _apply_proposal(staged_cdbg, proposal)
+    else:
+        edited_cdbg = _apply_proposal(updated.cdbg, proposal)
+    unitig_parents = edited_cdbg.metadata["edit_provenance"]["unitig_parents"]
+    new_id = next(iter(unitig_parents))
+    if extra_non_forward:
+        for item in extra_non_forward:
+            if item.link_id in twin_ids:
+                continue
+            cloned = copy.deepcopy(item)
+            if cloned.source in touched:
+                cloned.source = new_id
+            if cloned.target in touched:
+                cloned.target = new_id
+            edited_cdbg.links.append(cloned)
+    merged_unitig = next(u for u in edited_cdbg.unitigs if u.unitig_id == new_id)
+    merged_unitig.color_ids = list(joined_colours)
+    # Apply onto updated.cdbg in-place so copy_graph=False callers see the mutated object.
+    updated.cdbg.unitigs = edited_cdbg.unitigs
+    updated.cdbg.links = edited_cdbg.links
+    updated.cdbg.mapping = edited_cdbg.mapping
+    updated.cdbg.annotations = edited_cdbg.annotations
+    updated.cdbg.metadata = edited_cdbg.metadata
     drop_ids = {link_id, *twin_ids}
-    updated.cdbg.links = [item for item in updated.cdbg.links if item.link_id not in drop_ids]
     for drop_id in drop_ids:
         updated.link_coverage.pop(drop_id, None)
     inherited = []
@@ -690,20 +1027,24 @@ def _apply_adjacent_merge(
         if parent:
             inherited.append(parent)
     for unitig_id in touched:
-        _drop_unitig(updated, unitig_id)
-    updated.lineage[new_id]["parent_instances"] = list(dict.fromkeys(inherited))
+        updated.node_coverage.pop(unitig_id, None)
+        updated.lineage.pop(unitig_id, None)
+        updated.colour_weights.pop(unitig_id, None)
+    updated.node_coverage[new_id] = coverage
+    updated.lineage[new_id] = {
+        "parent_instance": link.source,
+        "parent_instances": list(dict.fromkeys(inherited)),
+        "sequence_hash": sequence_hash(joined),
+    }
     _retarget_annotations(updated, touched, new_id, prefer=link.source)
     edit = Edit(
-        edit_id=_remember(updated, "merge"),
+        edit_id=edit_id,
         edit_type="merge",
         source_ids=(link.source, link.target),
         target_ids=(new_id,),
-        reason=(
-            f"merge adjacent union {link.source} {link.target}"
-            if union_colours
-            else f"merge adjacent {link.source} {link.target}"
-        ),
+        reason=reason,
         payload=snapshot,
+        proposal=proposal,
     )
     _require_link_overlaps(
         updated,
@@ -862,8 +1203,11 @@ def split_instance(
         "link_coverage": {link_id: updated.link_coverage[link_id] for link_id in incident},
         "lineage": dict(updated.lineage[instance_id]),
         "colour_weights": copy.deepcopy(updated.colour_weights.get(instance_id)),
+        "annotations": _snapshot_annotations(updated),
+        "provenance": _snapshot_provenance(updated.cdbg),
         "created": [],
     }
+    orig_graph_id = str(updated.cdbg.metadata.get("graph_id", ""))
     group_colors, group_weights = _resolve_split_colours(
         list(unitig.color_ids),
         len(groups),
@@ -892,51 +1236,226 @@ def split_instance(
             updated.colour_weights[new_id] = dict(inherited_weights)
         new_ids.append(new_id)
     snapshot["created"] = list(new_ids)
+    edit_id = _remember(updated, "split")
+    reason = f"split {instance_id}"
+    proposal_edits: list[GraphEdit] = [
+        _graph_edit(f"{edit_id}-re-{idx}", "remove_edge", link_id, reason=reason)
+        for idx, link_id in enumerate(incident)
+    ]
+    proposal_edits.append(
+        _graph_edit(f"{edit_id}-rn", "remove_node", instance_id, reason=reason)
+    )
+    planned_adds: list[dict] = []
+    extra_non_forward_adds: list[dict] = []
+    graph_type = str(updated.cdbg.metadata.get("graph_type", ""))
+    add_idx = 0
+
+    def _schedule_link(
+        orig_link: Link,
+        target_new_id: str,
+        cov: float,
+        preserve_id: str | None = None,
+    ) -> None:
+        nonlocal add_idx
+        new_source = target_new_id if orig_link.source == instance_id else orig_link.source
+        new_target = target_new_id if orig_link.target == instance_id else orig_link.target
+        orient = normalize_orientation(orig_link.orientation)
+        if orient == "++" or graph_type != "de_bruijn":
+            params: dict = {"orientation": orient}
+            if orient == "++" and orig_link.overlap is not None:
+                params["overlap"] = orig_link.overlap
+            elif orient == "++" and graph_type == "de_bruijn" and isinstance(updated.cdbg.k, int):
+                params["overlap"] = updated.cdbg.k - 1
+            ge = _graph_edit(
+                f"{edit_id}-ae-{add_idx}",
+                "add_edge",
+                new_source,
+                secondary_target=new_target,
+                parameters=params,
+                reason=reason,
+            )
+            add_idx += 1
+            proposal_edits.append(ge)
+            planned_adds.append(
+                {
+                    "edit": ge,
+                    "preserve_id": preserve_id,
+                    "overlap": orig_link.overlap,
+                    "colors": list(orig_link.color_ids),
+                    "coverage": cov,
+                }
+            )
+        else:
+            extra_non_forward_adds.append(
+                {
+                    "preserve_id": preserve_id,
+                    "source": new_source,
+                    "target": new_target,
+                    "orientation": orient,
+                    "overlap": orig_link.overlap,
+                    "colors": list(orig_link.color_ids),
+                    "coverage": cov,
+                }
+            )
+
     for new_id, group in zip(new_ids, groups):
         for link_id in group:
-            link = updated.link(link_id)
-            if link.source == instance_id:
-                link.source = new_id
-            if link.target == instance_id:
-                link.target = new_id
+            _schedule_link(
+                updated.link(link_id),
+                new_id,
+                updated.link_coverage[link_id],
+                preserve_id=link_id,
+            )
     for link_id in leftover:
         original = updated.link(link_id)
         total = updated.link_coverage[link_id]
         for index, new_id in enumerate(new_ids):
-            if index == 0:
-                clone = original
-                clone_id = link_id
-            else:
-                clone_id = updated.alloc_link_id()
-                clone = Link(
-                    link_id=clone_id,
-                    source=original.source,
-                    target=original.target,
-                    orientation=original.orientation,
-                    color_ids=list(original.color_ids),
-                    overlap=original.overlap,
-                )
-                updated.cdbg.links.append(clone)
-            if clone.source == instance_id:
-                clone.source = new_id
-            if clone.target == instance_id:
-                clone.target = new_id
-            updated.link_coverage[clone_id] = total * weights[index] / weight_total
-    _drop_unitig(updated, instance_id)
+            _schedule_link(
+                original,
+                new_id,
+                total * weights[index] / weight_total,
+                preserve_id=link_id if index == 0 else None,
+            )
+
+    proposal = EditProposal(
+        proposal_id=edit_id,
+        edits=tuple(proposal_edits),
+        source=PROPOSAL_SOURCE,
+    )
+    updated.cdbg = _apply_proposal(updated.cdbg, proposal)
+    updated.cdbg.metadata["edit_provenance"]["parent_graph_id"] = orig_graph_id
+    for new_id in new_ids:
+        updated.cdbg.metadata["edit_provenance"]["unitig_parents"][new_id] = [instance_id]
+    link_parents = updated.cdbg.metadata["edit_provenance"].setdefault("link_parents", {})
+    link_by_id = {link.link_id: link for link in updated.cdbg.links}
+    for link_id in incident:
+        updated.link_coverage.pop(link_id, None)
+    preserved_link_ids: set[str] = set()
+    for info in planned_adds:
+        added_id = _added_link_id(proposal, info["edit"])
+        added_link = link_by_id[added_id]
+        final_id = info["preserve_id"] or added_id
+        if final_id != added_id:
+            added_link.link_id = final_id
+            if added_id in link_parents:
+                link_parents[final_id] = link_parents.pop(added_id)
+            preserved_link_ids.add(final_id)
+        added_link.color_ids = list(info["colors"])
+        added_link.overlap = info["overlap"]
+        updated.link_coverage[final_id] = info["coverage"]
+    for info in extra_non_forward_adds:
+        added_id = info["preserve_id"] or updated.alloc_link_id()
+        if info["preserve_id"]:
+            preserved_link_ids.add(added_id)
+        updated.cdbg.links.append(
+            Link(
+                link_id=added_id,
+                source=info["source"],
+                target=info["target"],
+                orientation=info["orientation"],
+                color_ids=list(info["colors"]),
+                overlap=info["overlap"],
+            )
+        )
+        updated.link_coverage[added_id] = info["coverage"]
+    if preserved_link_ids and snapshot["annotations"]:
+        _restore_preserved_edge_cfa_annotations(updated.cdbg, snapshot["annotations"], preserved_link_ids)
+    updated.node_coverage.pop(instance_id, None)
+    updated.lineage.pop(instance_id, None)
+    updated.colour_weights.pop(instance_id, None)
+    _retarget_annotations(updated, {instance_id}, None)
     edit = Edit(
-        edit_id=_remember(updated, "split"),
+        edit_id=edit_id,
         edit_type="split",
         source_ids=(instance_id,),
         target_ids=tuple(new_ids),
-        reason=f"split {instance_id}",
+        reason=reason,
         payload=snapshot,
+        proposal=proposal,
+    )
+    updated.validate()
+    return updated, edit
+
+
+def split_unitig_boundary(
+    graph: AssemblyGraph,
+    unitig_id: str,
+    cut_after: int,
+) -> tuple[AssemblyGraph, Edit]:
+    """Split a multi-member unitig at a CFA member boundary via MetaMetro ``split_unitig``."""
+    updated = graph.copy()
+    unitig = updated.unitig(unitig_id)
+    incident = [
+        link.link_id
+        for link in updated.cdbg.links
+        if link.source == unitig_id or link.target == unitig_id
+    ]
+    snapshot = {
+        "unitig": copy.deepcopy(unitig),
+        "mapping": [copy.deepcopy(row) for row in updated.cdbg.mapping if row.unitig_id == unitig_id],
+        "links": [copy.deepcopy(updated.link(link_id)) for link_id in incident],
+        "node_coverage": updated.node_coverage[unitig_id],
+        "link_coverage": {link_id: updated.link_coverage[link_id] for link_id in incident},
+        "lineage": dict(updated.lineage[unitig_id]),
+        "colour_weights": copy.deepcopy(updated.colour_weights.get(unitig_id)),
+        "annotations": _snapshot_annotations(updated),
+        "provenance": _snapshot_provenance(updated.cdbg),
+        "created": [],
+    }
+    edit_id = _remember(updated, "split")
+    reason = f"split unitig {unitig_id} after member {cut_after}"
+    proposal = EditProposal(
+        proposal_id=edit_id,
+        edits=(
+            _graph_edit(
+                f"{edit_id}-su",
+                "split_unitig",
+                unitig_id,
+                parameters={"cut_after": cut_after},
+                reason=reason,
+            ),
+        ),
+        source=PROPOSAL_SOURCE,
+    )
+    updated.cdbg = _apply_proposal(updated.cdbg, proposal)
+    unitig_parents = updated.cdbg.metadata["edit_provenance"]["unitig_parents"]
+    created = [u.unitig_id for u in updated.cdbg.unitigs if u.unitig_id in unitig_parents]
+    snapshot["created"] = list(created)
+    parent_cov = snapshot["node_coverage"]
+    inherited = [unitig_id, *snapshot["lineage"].get("parent_instances", [])]
+    if snapshot["lineage"].get("parent_instance"):
+        inherited.append(snapshot["lineage"]["parent_instance"])
+    updated.node_coverage.pop(unitig_id, None)
+    updated.lineage.pop(unitig_id, None)
+    updated.colour_weights.pop(unitig_id, None)
+    for new_id in created:
+        child = updated.unitig(new_id)
+        updated.node_coverage[new_id] = parent_cov
+        updated.lineage[new_id] = {
+            "parent_instance": unitig_id,
+            "parent_instances": list(dict.fromkeys(inherited)),
+            "sequence_hash": sequence_hash(child.sequence),
+        }
+        if snapshot["colour_weights"] is not None:
+            updated.colour_weights[new_id] = copy.deepcopy(snapshot["colour_weights"])
+    for link_id in updated.cdbg.metadata["edit_provenance"].get("link_parents", {}):
+        updated.link_coverage.setdefault(link_id, parent_cov)
+    _retarget_annotations(updated, {unitig_id}, None)
+    edit = Edit(
+        edit_id=edit_id,
+        edit_type="split",
+        source_ids=(unitig_id,),
+        target_ids=tuple(created),
+        reason=reason,
+        payload=snapshot,
+        proposal=proposal,
     )
     updated.validate()
     return updated, edit
 
 
 def restore_split(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
-    """Inverse of ``split_instance``. Restores the original instance id."""
+    """Inverse of ``split_instance`` and ``split_unitig_boundary``."""
     if edit.edit_type != "split":
         raise ValueError(edit.edit_type)
     updated = graph.copy()
@@ -960,6 +1479,9 @@ def restore_split(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     updated.lineage[unitig.unitig_id] = dict(edit.payload["lineage"])
     if edit.payload.get("colour_weights") is not None:
         updated.colour_weights[unitig.unitig_id] = copy.deepcopy(edit.payload["colour_weights"])
+    if "annotations" in edit.payload:
+        updated.cdbg.annotations = copy.deepcopy(edit.payload["annotations"])
+    _restore_provenance(updated.cdbg, edit.payload.get("provenance"))
     updated.validate()
     return updated
 
@@ -1018,19 +1540,35 @@ def cut_link(
             for unitig_id in (updated.link(item).source, updated.link(item).target)
         },
         "annotations": _snapshot_annotations(updated),
+        "provenance": _snapshot_provenance(updated.cdbg),
     }
-    drop = set(removed)
-    updated.cdbg.links = [link for link in updated.cdbg.links if link.link_id not in drop]
+    edit_id = _remember(updated, "debranch")
+    named_removed = tuple(item for item in removed if item)
+    proposal: EditProposal | None = None
+    if named_removed:
+        proposal = EditProposal(
+            proposal_id=edit_id,
+            edits=tuple(
+                _graph_edit(f"{edit_id}-re-{idx}", "remove_edge", item, reason=reason)
+                for idx, item in enumerate(named_removed)
+            ),
+            source=PROPOSAL_SOURCE,
+        )
+        updated.cdbg = _apply_proposal(updated.cdbg, proposal)
+    drop_empty = {item for item in removed if not item}
+    if drop_empty:
+        updated.cdbg.links = [link for link in updated.cdbg.links if link.link_id not in drop_empty]
     for item in removed:
         updated.link_coverage.pop(item, None)
     _retarget_annotations(updated, set(), None)
     edit = Edit(
-        edit_id=_remember(updated, "debranch"),
+        edit_id=edit_id,
         edit_type="debranch",
         source_ids=removed,
         target_ids=(),
         reason=reason,
         payload=payload,
+        proposal=proposal,
     )
     updated.validate()
     return updated, edit
@@ -1049,6 +1587,7 @@ def restore_debranch(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     updated.link_coverage.update(edit.payload["link_coverage"])
     if "annotations" in edit.payload:
         updated.cdbg.annotations = copy.deepcopy(edit.payload["annotations"])
+    _restore_provenance(updated.cdbg, edit.payload.get("provenance"))
     updated.validate()
     return updated
 
@@ -1070,6 +1609,9 @@ def revert(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
             colours = saved.get((row.cfa_node_id, row.ordinal))
             if colours is not None:
                 row.color_ids = colours
+        if "annotations" in edit.payload:
+            merged.cdbg.annotations = copy.deepcopy(edit.payload["annotations"])
+        _restore_provenance(merged.cdbg, edit.payload.get("provenance"))
         merged.validate()
         return merged
     if edit.edit_type == "split":
@@ -1112,5 +1654,6 @@ def _restore_merge(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
         updated.colour_weights[unitig_id] = copy.deepcopy(weights)
     if "annotations" in payload:
         updated.cdbg.annotations = copy.deepcopy(payload["annotations"])
+    _restore_provenance(updated.cdbg, payload.get("provenance"))
     updated.validate()
     return updated
