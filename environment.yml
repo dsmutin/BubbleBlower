@@ -13,8 +13,8 @@ dependencies:
   - pillow=11.3.0
   - pip
   - pip:
-      # MetaMetro 0.37.0 (1c7198e). Editable: a wheel omits VERSION, so import fails.
+      # MetaMetro 0.39.0 (c88384e). Editable: a wheel omits VERSION, so import fails.
       # https://github.com/dsmutin/metaMetro
-      - "-e git+https://github.com/dsmutin/metaMetro.git@1c7198eee9b6ea741d9a274bb82a6d9b3d0eb7ed#egg=metametro"
+      - "-e git+https://github.com/dsmutin/metaMetro.git@c88384e69b55522bd681fab01156aa8519534948#egg=metametro"
 variables:
   PYTHONPATH: src

@@ -38,7 +38,7 @@ conda env create -f environment.yml
 conda activate bubbleblower
 ```
 
-`environment.yml` sets `PYTHONPATH=src` and installs MetaMetro (required at runtime, not on PyPI) from the pinned commit `1c7198e` (v0.37.0). `bubbleblower --version` works without MetaMetro. Resolving a graph, the default demo, and bootstrap need MetaMetro installed.
+`environment.yml` sets `PYTHONPATH=src` and installs MetaMetro (required at runtime, not on PyPI) from the pinned commit `c88384e` (v0.39.0). `bubbleblower --version` works without MetaMetro. Resolving a graph, the default demo, and bootstrap need MetaMetro installed.
 
 Optional external tools live in [`environment-optional.yml`](environment-optional.yml) (`conda env update -n bubbleblower -f environment-optional.yml`): `minimap2` is needed for `examples/half` (from `PATH` or `MINIMAP2`) and `bubbleblower.assembly_metrics` (from `PATH` or its `minimap2` argument), and `ffmpeg` is needed for MP4 resolution videos (`animate_states` still writes GIF without it).
 

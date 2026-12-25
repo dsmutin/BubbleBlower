@@ -97,3 +97,4 @@ These are absent. Do not treat the lines above as done.
 - `examples/reads/run.py` adopts the MetaMetro ToCUMG. That graph has no simple bubble.
 - [x] Pin MetaMetro 0.30.8 (1c78ec9) (VERSION 0.16.24)
 - [x] Route accepted edits (`pop_branch`, `cut_link`, `merge_adjacent`, `merge_instances`, `split_unitig_boundary`, `split_instance`) through MetaMetro `EditProposal` (#299) (VERSION 0.20.0). Note: MetaMetro 0.37.0 has no `duplicate_unitig` operation, so `duplicate_instance` and repeat-copy allocation inside `split_instance` still allocate cloned unitig records before `apply_edit_proposal`, and `split_instance` restores original `link_id`s after `apply_edit_proposal` to preserve `read_support` and carried CFA edge annotations (so `metametro.validate_edit_application` holds on the raw `apply_edit_proposal` output before `link_id` restoration).
+- [x] Update MetaMetro pin to v0.39.0 (c88384e), align rules/docs, and add pin consistency test (#1378) (VERSION 0.20.1)
