@@ -1,14 +1,67 @@
-"""Assembly metrics from minimap2 alignments to reference genomes.
+"""Assembly metrics from minimap2 alignments and reference-contig comparisons.
 
 A misassembly is a contig whose alignments of at least ``min_align`` bases
 hit more than one reference. Genome fraction is the share of reference bases
 covered by those alignments. Mismatches per 100 kbp use the ``NM`` tag.
+``contig_f1`` is the harmonic mean of contig precision and contig recall.
 """
 
 from __future__ import annotations
 
 import subprocess
+import time
 from pathlib import Path
+
+_RC_TABLE = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+
+
+def _revcomp(sequence: str) -> str:
+    return sequence.translate(_RC_TABLE)[::-1]
+
+
+def contig_f1(precision: float, recall: float) -> float:
+    """Harmonic mean of contig precision and contig recall."""
+    if precision + recall <= 0.0:
+        return 0.0
+    return 2.0 * precision * recall / (precision + recall)
+
+
+def contig_f1_against_references(
+    contigs: list[str],
+    references: list[str],
+    *,
+    min_len: int = 1,
+) -> dict[str, float]:
+    """Exact/substring contig precision, recall, and F1 without an external aligner.
+
+    A contig matches a reference when its sequence (or reverse complement) is a
+    substring of that reference, or vice versa. Intended for offline/in-process
+    graphs where ``minimap2`` is not required.
+    """
+    kept_contigs = [seq.upper() for seq in contigs if len(seq) >= min_len]
+    kept_refs = [seq.upper() for seq in references if len(seq) >= min_len]
+    if not kept_contigs or not kept_refs:
+        return {"contig_precision": 0.0, "contig_recall": 0.0, "contig_f1": 0.0}
+
+    ref_rc = [_revcomp(ref) for ref in kept_refs]
+    matched_contigs = 0
+    matched_refs: set[int] = set()
+    for contig in kept_contigs:
+        contig_matched = False
+        for idx, (ref, r_rc) in enumerate(zip(kept_refs, ref_rc)):
+            if contig in ref or contig in r_rc or ref in contig or r_rc in contig:
+                contig_matched = True
+                matched_refs.add(idx)
+        if contig_matched:
+            matched_contigs += 1
+
+    precision = matched_contigs / len(kept_contigs)
+    recall = len(matched_refs) / len(kept_refs)
+    return {
+        "contig_precision": precision,
+        "contig_recall": recall,
+        "contig_f1": contig_f1(precision, recall),
+    }
 
 
 def n50(lengths: list[int]) -> int:
@@ -84,6 +137,7 @@ def quast_like(
 
     ``minimap2`` is the executable. The function raises if the aligner fails.
     """
+    started = time.perf_counter()
     assembly = Path(assembly)
     references = Path(references)
     lengths = fasta_lengths(assembly)
@@ -120,13 +174,19 @@ def quast_like(
                 mismatch += int(tag.split(":")[-1])
     ref_total = sum(ref_lengths.values())
     covered_bases = sum(_covered_length(spans) for spans in intervals.values())
+    genome_fraction = covered_bases / ref_total if ref_total else 0.0
     misassemblies = sum(1 for refs in by_query.values() if len(refs) > 1)
+    clean_aligned = sum(1 for refs in by_query.values() if len(refs) == 1)
+    precision = (clean_aligned / len(lengths)) if lengths else 0.0
     return {
         "n50": float(n50(lengths)),
         "n_contigs": float(len(lengths)),
         "total_length": float(sum(lengths)),
-        "genome_fraction": covered_bases / ref_total if ref_total else 0.0,
+        "genome_fraction": genome_fraction,
+        "contig_precision": precision,
+        "contig_f1": contig_f1(precision, genome_fraction),
         "misassemblies": float(misassemblies),
         "mismatches_per_100kbp": (100000.0 * mismatch / aligned) if aligned else 0.0,
         "duplication": (aligned / ref_total) if ref_total else 0.0,
+        "runtime_s": time.perf_counter() - started,
     }

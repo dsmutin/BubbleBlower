@@ -64,8 +64,8 @@ Check a box only after mandatory tests pass. This is the implementation contract
 ## Benchmarks
 
 - [ ] Debubbling with those two edits is compared with the assembler's own bubble removal
-- [ ] The comparison reports AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime
-- [ ] That comparison is reproducible from pinned inputs, a seed, and recorded commands
+- [x] The comparison reports AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime (`assembly_metrics.contig_f1`, `examples/half/compare_assemblers.py`, `docs/assembler-comparison.md`; #230, VERSION 0.22.0)
+- [x] That comparison is reproducible from pinned inputs, a seed, and recorded commands (`examples/half/manifest.yaml`, `examples/half/compare_assemblers.py`; #231, VERSION 0.22.0)
 - [x] Benchmark colours use the taxid assigned to each read before the metagenome was generated (`load_read_taxids`, `read_taxid_colours`, `examples/reads/run.py`, `examples/benchmark/run.py --require-read-taxids`; #277, VERSION 0.20.2). See CONTRIBUTING.md
 
 ## Already checked, and still true

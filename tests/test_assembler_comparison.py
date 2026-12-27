@@ -1,0 +1,82 @@
+"""Mandatory tests for #230/#231 contig F1, manifest, and assembler comparison."""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+from pathlib import Path
+
+import pytest
+
+from bubbleblower.assembly_metrics import contig_f1, contig_f1_against_references
+
+pytestmark = pytest.mark.mandatory
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+MANIFEST_PATH = REPO_ROOT / "examples" / "half" / "manifest.yaml"
+SCRIPT_PATH = REPO_ROOT / "examples" / "half" / "compare_assemblers.py"
+
+
+def _load_module():
+    spec = importlib.util.spec_from_file_location("compare_assemblers", SCRIPT_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_contig_f1_and_reference_matching() -> None:
+    assert contig_f1(1.0, 1.0) == pytest.approx(1.0)
+    assert contig_f1(0.0, 0.0) == 0.0
+    assert contig_f1(0.8, 0.5) == pytest.approx(2 * 0.8 * 0.5 / 1.3)
+
+    refs = ["ACGTACGTAA", "TTTTGGGGCC"]
+    contigs = ["ACGTACGTAA", "GGCCCCAAAA"]  # second is revcomp of refs[1]
+    res = contig_f1_against_references(contigs, refs)
+    assert res["contig_precision"] == pytest.approx(1.0)
+    assert res["contig_recall"] == pytest.approx(1.0)
+    assert res["contig_f1"] == pytest.approx(1.0)
+
+    empty = contig_f1_against_references([], refs)
+    assert empty == {"contig_precision": 0.0, "contig_recall": 0.0, "contig_f1": 0.0}
+
+
+def test_manifest_pins_metametro_seed_and_assembler_commands() -> None:
+    mod = _load_module()
+    manifest = mod.load_manifest(MANIFEST_PATH)
+
+    env_text = (REPO_ROOT / "environment.yml").read_text(encoding="utf-8")
+    env_sha = re.search(r"metaMetro\.git@([0-9a-f]{40})#egg=metametro", env_text)
+    assert env_sha is not None
+    assert manifest["metametro_commit"] == env_sha.group(1)
+    assert isinstance(manifest["seed"], int)
+
+    assemblers = manifest["assemblers"]
+    assert set(assemblers.keys()) >= {"metaSPAdes", "MEGAHIT_k21", "metaFlye"}
+    assert "spades.py" in assemblers["metaSPAdes"]["keep_command"]
+    assert "megahit" in assemblers["MEGAHIT_k21"]["command"]
+    assert "flye" in assemblers["metaFlye"]["command"]
+
+
+def test_compare_assemblers_deterministic_and_honest() -> None:
+    mod = _load_module()
+    first = mod.run_comparison(MANIFEST_PATH)
+    second = mod.run_comparison(MANIFEST_PATH)
+
+    assert len(first["rows"]) == len(second["rows"]) >= 6
+    by_method_1 = {r["method"]: r for r in first["rows"]}
+    by_method_2 = {r["method"]: r for r in second["rows"]}
+
+    for method in ("BubbleBlower greedy_search", "BubbleBlower kmer_divergence", "BubbleBlower colour_topology"):
+        r1, r2 = by_method_1[method], by_method_2[method]
+        assert r1["status"] == "ok"
+        assert r1["amber_f1"] == r2["amber_f1"]
+        assert r1["contig_f1"] == r2["contig_f1"]
+        assert r1["n50"] == r2["n50"]
+        assert r1["misassemblies"] == r2["misassemblies"]
+        assert r1["mismatches_per_100kbp"] == r2["mismatches_per_100kbp"]
+        assert r1["runtime_s"] >= 0.0
+
+    table = mod.format_markdown_table(first)
+    for col in ("AMBER F1", "contig F1", "misassemblies", "mismatches / 100 kbp", "N50", "runtime (s)"):
+        assert col in table
