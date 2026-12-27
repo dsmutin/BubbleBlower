@@ -64,7 +64,7 @@ def compare_colourings(
     (e.g. ``taxon``). A non-gold namespace absent from the bench build is
     recorded with ``status: "unavailable"`` instead of being mocked.
     """
-    gold = [ns for ns in namespaces if ns in GOLD_NAMESPACES]
+    gold = [ns for ns in namespaces if ns.strip().lower() in GOLD_NAMESPACES]
     if gold:
         raise ContractError(
             [f"namespace {', '.join(gold)} is gold ground truth and must never be used as debubbler input"]
@@ -76,6 +76,8 @@ def compare_colourings(
         try:
             bench_dir, graph = load_bench_graph(bench_name, namespaces=requested, root=root)
         except ContractError as exc:
+            if "has no colour namespace" not in str(exc):
+                raise
             results[namespace] = {"status": "unavailable", "reason": str(exc)}
             continue
 

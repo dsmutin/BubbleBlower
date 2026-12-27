@@ -7,8 +7,8 @@ Gold `taxon` is never passed as an input colouring (`load_bench_graph` raises `C
 ## Reproducible Command
 
 ```bash
-PYTHONPATH=/workspace/bb/mm-6eebd9a/src:src \
-BUBBLEBLOWER_BENCH_ROOT=/workspace/bb/mm-6eebd9a \
+PYTHONPATH=<METAMETRO_ROOT>/src:src \
+BUBBLEBLOWER_BENCH_ROOT=<METAMETRO_ROOT> \
 python examples/benchmark/compare_colourings.py --bench bubble_strain_3_n50 --markdown
 ```
 

@@ -129,7 +129,7 @@ def load_bench_graph(
     from metametro.formats.cdbg.io import load_cdbg
     from metametro.formats.cfa.io import load_cfa
 
-    gold = [namespace for namespace in namespaces or () if namespace in GOLD_NAMESPACES]
+    gold = [namespace for namespace in namespaces or () if namespace.strip().lower() in GOLD_NAMESPACES]
     if gold:
         raise ContractError(
             [

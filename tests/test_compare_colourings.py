@@ -21,17 +21,32 @@ def _load_module():
     return module
 
 
-def test_compare_colourings_rejects_gold_taxon() -> None:
+@pytest.mark.parametrize("bad_ns", ["taxon", "Taxon", "TAXON", " taxon "])
+def test_compare_colourings_rejects_gold_taxon(bad_ns: str) -> None:
     from metametro.errors import ContractError
 
     mod = _load_module()
     with pytest.raises(ContractError, match="gold ground truth"):
-        mod.compare_colourings("bubble_strain_3_n50", ("taxon",))
+        mod.compare_colourings("bubble_strain_3_n50", (bad_ns,))
 
 
-def test_compare_colourings_cli_exits_2_on_gold_taxon() -> None:
+@pytest.mark.parametrize("bad_ns", ["taxon", "Taxon", "TAXON", " taxon"])
+def test_compare_colourings_cli_exits_2_on_gold_taxon(bad_ns: str) -> None:
     mod = _load_module()
-    assert mod.main(["--namespaces", "taxon"]) == 2
+    assert mod.main(["--namespaces", bad_ns]) == 2
+
+
+def test_compare_colourings_does_not_mask_non_namespace_contract_error(monkeypatch) -> None:
+    from metametro.errors import ContractError
+
+    mod = _load_module()
+
+    def _stale_build(*_args, **_kwargs):
+        raise ContractError(["bench bubble_strain_3_n50 has no gold_namespaces in manifest.yaml (stale build)"])
+
+    monkeypatch.setattr(mod, "load_bench_graph", _stale_build)
+    with pytest.raises(ContractError, match="stale build"):
+        mod.compare_colourings("bubble_strain_3_n50", ("composition",))
 
 
 def test_compare_colourings_reports_real_metrics_and_unavailable_kraken2() -> None:

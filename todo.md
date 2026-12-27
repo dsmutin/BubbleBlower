@@ -64,9 +64,9 @@ Check a box only after mandatory tests pass. This is the implementation contract
 ## Benchmarks
 
 - [ ] Debubbling with those two edits is compared with the assembler's own bubble removal
-- [x] The comparison reports AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime (`assembly_metrics.contig_f1`, `examples/half/compare_assemblers.py`, `docs/assembler-comparison.md`; #230, VERSION 0.22.0)
+- [ ] The comparison reports AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime against `metaSPAdes`, `MEGAHIT k21`, and `metaFlye` on a shared bench (metric helpers and runner in `assembly_metrics.py` and `examples/half/compare_assemblers.py`; #230 remains open until `spades.py`/`megahit`/`flye`/`minimap2` and `examples/half/work/close` are available)
 - [x] That comparison is reproducible from pinned inputs, a seed, and recorded commands (`examples/half/manifest.yaml`, `examples/half/compare_assemblers.py`; #231, VERSION 0.22.0)
-- [x] Benchmark colours use the taxid assigned to each read before the metagenome was generated (`load_read_taxids`, `read_taxid_colours`, `examples/reads/run.py`, `examples/benchmark/run.py --require-read-taxids`; #277, VERSION 0.20.2). See CONTRIBUTING.md
+- [ ] Benchmark colours use the taxid assigned to each read before the metagenome was generated (strict reader and `--require-read-taxids` guard implemented in `bench_input.py`, `examples/reads/run.py`, and `examples/benchmark/run.py`; #277/#226 remain open until a MetaMetro bubble bench ships `ground_truth/read_to_genome.tsv`). See CONTRIBUTING.md
 
 ## Already checked, and still true
 
@@ -97,5 +97,5 @@ These are absent. Do not treat the lines above as done.
 - [x] Pin MetaMetro 0.30.8 (1c78ec9) (VERSION 0.16.24)
 - [x] Route accepted edits (`pop_branch`, `cut_link`, `merge_adjacent`, `merge_instances`, `split_unitig_boundary`, `split_instance`) through MetaMetro `EditProposal` (#299) (VERSION 0.20.0). Note: MetaMetro 0.37.0 has no `duplicate_unitig` operation, so `duplicate_instance` and repeat-copy allocation inside `split_instance` still allocate cloned unitig records before `apply_edit_proposal`, and `split_instance` restores original `link_id`s after `apply_edit_proposal` to preserve `read_support` and carried CFA edge annotations (so `metametro.validate_edit_application` holds on the raw `apply_edit_proposal` output before `link_id` restoration).
 - [x] Update MetaMetro pin to v0.39.0 (c88384e), align rules/docs, and add pin consistency test (#1378) (VERSION 0.20.1)
-- [x] Update MetaMetro pin to v0.42.0 (6eebd9a) and close #277/#226 MetaMetro contract alignment (VERSION 0.20.2)
+- [x] Update MetaMetro pin to v0.42.0 (6eebd9a) (VERSION 0.20.2)
 - [x] Analytical comparison of input colourings (`none`, `composition`, `decaying`, `kraken2`) for debubblers in `examples/benchmark/compare_colourings.py` and `docs/colouring-comparison.md` (#1172, VERSION 0.21.0)
