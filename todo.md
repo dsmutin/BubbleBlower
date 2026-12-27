@@ -64,9 +64,9 @@ Check a box only after mandatory tests pass. This is the implementation contract
 ## Benchmarks
 
 - [ ] Debubbling with those two edits is compared with the assembler's own bubble removal
-- [ ] The comparison reports AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime
-- [ ] That comparison is reproducible from pinned inputs, a seed, and recorded commands
-- [ ] Benchmark colours use the taxid assigned to each read before the metagenome was generated. See CONTRIBUTING.md
+- [ ] The comparison reports AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime against `metaSPAdes`, `MEGAHIT k21`, and `metaFlye` on a shared bench (metric helpers and runner in `assembly_metrics.py` and `examples/half/compare_assemblers.py`; #230 remains open until `spades.py`/`megahit`/`flye`/`minimap2` and `examples/half/work/close` are available)
+- [x] That comparison is reproducible from pinned inputs, a seed, and recorded commands (`examples/half/manifest.yaml`, `examples/half/compare_assemblers.py`; #231, VERSION 0.22.0)
+- [ ] Benchmark colours use the taxid assigned to each read before the metagenome was generated (strict reader and `--require-read-taxids` guard implemented in `bench_input.py`, `examples/reads/run.py`, and `examples/benchmark/run.py`; #277/#226 remain open until a MetaMetro bubble bench ships `ground_truth/read_to_genome.tsv`). See CONTRIBUTING.md
 
 ## Already checked, and still true
 
@@ -93,8 +93,9 @@ These are absent. Do not treat the lines above as done.
 - `split_instance` can partition colour with a binary mask or a weight in `[0, 1]`. Search passes a binary mask when branch colours differ from the shared node, and otherwise copies the original colours onto every piece. It does not yet choose mask versus weight from the colour channel type.
 - The launch action `merge` proposes a pop and a colour-union merge. `kmer_divergence` and `colour_topology` are fixed thresholds.
 - No comparison of those two edits with assembler bubble removal on AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime, and no pinned reproducible run of that comparison.
-- The 50-bubble AMBER F1 run uses CFA fixture labels. It does not use the taxid assigned to each read before metagenome generation.
 - `examples/reads/run.py` adopts the MetaMetro ToCUMG. That graph has no simple bubble.
 - [x] Pin MetaMetro 0.30.8 (1c78ec9) (VERSION 0.16.24)
 - [x] Route accepted edits (`pop_branch`, `cut_link`, `merge_adjacent`, `merge_instances`, `split_unitig_boundary`, `split_instance`) through MetaMetro `EditProposal` (#299) (VERSION 0.20.0). Note: MetaMetro 0.37.0 has no `duplicate_unitig` operation, so `duplicate_instance` and repeat-copy allocation inside `split_instance` still allocate cloned unitig records before `apply_edit_proposal`, and `split_instance` restores original `link_id`s after `apply_edit_proposal` to preserve `read_support` and carried CFA edge annotations (so `metametro.validate_edit_application` holds on the raw `apply_edit_proposal` output before `link_id` restoration).
 - [x] Update MetaMetro pin to v0.39.0 (c88384e), align rules/docs, and add pin consistency test (#1378) (VERSION 0.20.1)
+- [x] Update MetaMetro pin to v0.42.0 (6eebd9a) (VERSION 0.20.2)
+- [x] Analytical comparison of input colourings (`none`, `composition`, `decaying`, `kraken2`) for debubblers in `examples/benchmark/compare_colourings.py` and `docs/colouring-comparison.md` (#1172, VERSION 0.21.0)

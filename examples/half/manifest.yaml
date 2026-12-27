@@ -1,0 +1,39 @@
+# Reproducible assembler vs BubbleBlower comparison manifest (#230, #231).
+# Pinned MetaMetro commit, seed, and exact external assembler commands.
+
+metametro_version: "0.42.0"
+metametro_commit: "6eebd9a946c0eb9ceee84a628a07f607782ba09d"
+seed: 42
+
+pinned_benches:
+  offline_bubble_bench:
+    name: "bubble_strain_3_n50"
+    namespace: "composition"
+    note: "In-process MetaMetro bench; runs deterministically without external assemblers or minimap2."
+  close_strains_half:
+    name: "3domain_genus_75_half"
+    subset_genomes:
+      - "GCF_000952955"
+      - "GCF_001518855"
+      - "GCF_001549955"
+    k: 21
+    min_depth: 2
+    min_align: 200
+    note: "Requires local MetaMetro community build, reads, external assemblers, and minimap2."
+
+aligner:
+  binary: "minimap2"
+  command: "minimap2 -x asm5 -c --secondary=no {references} {contigs}"
+
+assemblers:
+  metaSPAdes:
+    binary: "spades.py"
+    keep_command: "spades.py --meta --disable-bulge-remover -k 21,33 -1 {reads_r1} -2 {reads_r2} -o {out_keep}"
+    pop_command: "spades.py --meta -k 21,33 -1 {reads_r1} -2 {reads_r2} -o {out_pop}"
+  MEGAHIT_k21:
+    binary: "megahit"
+    command: "megahit --k-list 21 --keep-tmp-files -1 {reads_r1} -2 {reads_r2} -o {out_megahit} && megahit_toolkit contig2fastg 21 {out_megahit}/intermediate_contigs/k21.contigs.fa > {out_megahit}/k21.fastg"
+  metaFlye:
+    binary: "flye"
+    command: "flye --meta --nano-raw {ont_reads} -o {out_flye}"
+    note: "Requires ONT long reads (e.g. phage_species_5_hybrid); half_strains is Illumina-only."

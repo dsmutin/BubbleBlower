@@ -25,8 +25,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: dsmutin/metaMetro
-          # 0.39.0. The checkout has no data/bench; benchbuild --all fills it.
-          ref: c88384e69b55522bd681fab01156aa8519534948
+          # 0.42.0. The checkout has no data/bench; benchbuild --all fills it.
+          ref: 6eebd9a946c0eb9ceee84a628a07f607782ba09d
           path: metametro
       - uses: conda-incubator/setup-miniconda@v3
         with:
