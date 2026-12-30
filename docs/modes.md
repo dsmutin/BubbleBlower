@@ -95,4 +95,6 @@ probe = sequence_search(graph, uid, policy="mcts", objective="length",
 
 Here `uid` names the focus, and `required` and `optional` are collections of opposite neighbour pairs. Empty collections give a topology-only comparison. Uncoloured adjacent joins require an explicit `allow_uncoloured=True`. Inspect `probe.selected` before interpreting the result. A value of `None` means that the parent was retained. A trace includes explored branches that did not win.
 
-[Search over edit sequences](sequence-search.md) · [Length accounting](trajectory-reward.md) · [Evidence and limitations](publication.md)
+For a paired test, pass the frozen PyG checkpoint as `ml_model=model` to `sequence_search` and repeat with `ml_model=None`. The classifier orders moves where active bubble evidence exists. It cannot change the legal moves or the final acceptance checks. Compare `inference_states`, `reordered_states` and the selected paths. A model can change the order while leaving the endpoint unchanged.
+
+[Reference validation](reference-replay.md) · [Search over edit sequences](sequence-search.md) · [Length accounting](trajectory-reward.md) · [Evidence and limitations](publication.md)

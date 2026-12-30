@@ -14,6 +14,7 @@ from bubbleblower.detect import detect_bubbles
 from bubbleblower.edits import Edit, merge_adjacent, pop_branch, split_instance
 from bubbleblower.graph import AssemblyGraph
 from bubbleblower.junction import _arms
+from bubbleblower.ml_launch import classify_bubbles_gcn
 from bubbleblower.route_mcts import RouteTree
 from bubbleblower.score import score_graph
 from bubbleblower.search import _branch_coverage, _groups_for
@@ -48,6 +49,8 @@ class SequenceResult:
     attempts: int = 0
     invalid: list[str] = field(default_factory=list)
     simulations: int = 0
+    inference_states: int = 0
+    reordered_states: int = 0
 
 
 @dataclass
@@ -65,7 +68,7 @@ class _State:
     done: bool = False
 
 
-def _moves(state, support, width, max_extra, max_instances):
+def _moves(state, support, width, max_extra, max_instances, model=None, result=None):
     g = state.graph
     active = state.active
     pops, splits, joins = [], [], []
@@ -85,7 +88,8 @@ def _moves(state, support, width, max_extra, max_instances):
         for plan in plans:
             groups, shared = plan.split_args()
             splits.append(("split", uid, groups, shared))
-    for bubble in detect_bubbles(g):
+    bubbles = detect_bubbles(g)
+    for bubble in bubbles:
         if not {bubble.source, bubble.sink} & active:
             continue
         index = min(range(len(bubble.branches)), key=lambda i: _branch_coverage(g, bubble, i))
@@ -103,7 +107,32 @@ def _moves(state, support, width, max_extra, max_instances):
                 and degree[link.source, 1] == degree[link.target, 0] == 1):
             joins.append(("merge", link.link_id))
     # Interleave action families so that no one family monopolises a short budget.
-    return [m for row in zip_longest(splits, pops, joins) for m in row if m]
+    moves = [m for row in zip_longest(splits, pops, joins) for m in row if m]
+    if model is None or len(moves) < 2 or not (pops or any(
+            {b.source, b.sink} & active for b in bubbles)):
+        return moves
+    scores, _ = classify_bubbles_gcn(g, bubbles, backend=model.backend, model=model)
+    result.inference_states += 1
+    # The launch model predicts branch collapse, not adjacent compaction.
+    # Use its merge probability for pop, as in the main proposal generator.
+    margin = defaultdict(list)
+    for b in bubbles:
+        p = scores[b.bubble_id]
+        for end in (b.source, b.sink):
+            margin[end].append(p.p_strain - p.p_error)
+
+    def priority(move):
+        if move[0] == "pop":
+            p = scores[move[1].bubble_id]
+            return p.p_error - p.p_strain
+        if move[0] == "split" and move[1] in margin:
+            values = margin[move[1]]
+            return sum(values) / len(values)
+        return 0.
+
+    ordered = sorted(moves, key=priority, reverse=True)
+    result.reordered_states += int(any(a is not b for a, b in zip(moves, ordered)))
+    return ordered
 
 
 def _apply(g, move, allow_uncoloured):
@@ -119,7 +148,7 @@ def sequence_search(
     graph: AssemblyGraph, uid: str, *, policy="mcts", support=(), depth=4, width=4,
     budget=64, seed=42, max_instances=500, max_extra=2, min_gain=0.001,
     allow_uncoloured=False, monotone=False, objective="legacy", hints=(),
-    audit_lengths=False, allow_completed_components=False,
+    audit_lengths=False, allow_completed_components=False, ml_model=None,
 ) -> SequenceResult:
     """Compare UCT and beam over the same legal edits. Support uses neighbour unitig IDs.
 
@@ -134,7 +163,12 @@ def sequence_search(
     same diagnostics on the legacy search without affecting its choices.
     allow_completed_components permits a new complete line or circle
     alongside residual branching under the length objective's checks.
+    An optional frozen launch GCN orders moves by the split versus collapse
+    probability margin. Adjacent joins are neutral. It cannot change the
+    legal move set, objective or endpoint checks.
     """
+    if ml_model is not None and ml_model.backend not in ("numpy", "pyg"):
+        raise ValueError("unknown launch model backend")
     if objective not in ("legacy", "length"):
         raise ValueError("unknown objective")
     if allow_completed_components and objective != "length":
@@ -170,7 +204,7 @@ def sequence_search(
     def prepare(node):
         if node.pending is None:
             node.pending = ([] if len(node.edits) >= depth else
-                            _moves(node, guides, width, max_extra, max_instances))
+                            _moves(node, guides, width, max_extra, max_instances, ml_model, result))
 
     def expand(node, randomise=False):
         nonlocal best, initial_lengths

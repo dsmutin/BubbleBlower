@@ -34,12 +34,16 @@ The [archived community study](trajectory-reward.md) used the same five MetaMetr
 
 The completion exception was introduced after observing the earlier fragmentation veto. These analyses are exploratory. Each trial resets its component. Original unitig length counts input sequence before inter-unitig overlap trimming and credits an origin only once. The metric differs from the length of an output contig.
 
+### Independent sequence evidence
+
+The [reference replay](reference-replay.md) scores frozen outputs against the original simulator genomes. On the 50 previously studied junctions, the unchanged graph scored 0.731 micro-F1 for local sequence contexts. Under a matched budget, trajectory beam scored 0.455 and MCTS scored 0.464 without PyG or 0.467 with PyG. The classifier's synthetic launch accuracy does not transfer directly to path reconstruction. The five communities were used during development. Treat this as a separate source of labels on familiar inputs.
+
 ## Limits on interpretation
 
 * The k=21, 39, 79 and 141 views share reads. All 16 evaluation pairs in the 50 trajectory trials also occur among the required guides. The three newly completed degree 6–8 sites have no k=141 witness.
 * The component limit excludes 80 of 110 sites of degree 6–8. The 30 evaluated sites cannot represent the largest tangled components.
 * Older launch modes and targeted probes have different move sets. Compare like-for-like search budgets before attributing a gain to a search algorithm.
-* The available evidence does not establish improved biological assembly accuracy, general superiority over other assemblers or correct genome binning. An independent reference evaluation remains necessary for these claims.
+* The available evidence does not establish improved biological assembly accuracy, general superiority over other assemblers or correct genome binning. Local sequence matches cannot determine long-range phasing. These claims require independent communities and whole-assembly evaluation.
 
 ## Reproducibility and availability
 

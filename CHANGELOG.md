@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Add optional frozen GCN move ordering to trajectory beam and MCTS, with inference and reordering counts. The default search remains unchanged.
+* Add a [reference replay](docs/reference-replay.md) with separate prediction and scoring commands, matched search budgets and a check of repeated seeds.
+
+## 0.31.0
+
 * PyTorch and PyTorch Geometric are required for every installation. The tested CPU environment uses Python 3.12.14, PyTorch 2.13.0, PyG 2.8.0.post1 and setuptools 81.0.0. Recreate an older environment from `environment.yml`.
 * The Conda environment installs the BubbleBlower CLI and a pinned editable MetaMetro checkout. Both distribution names for the graph-learning stack and the MetaMetro version are declared in Python metadata.
 * The required suite now trains a PyG model, saves and reloads its JSON checkpoint and runs held-out inference. Failure to load the graph backend fails verification.

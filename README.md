@@ -7,6 +7,8 @@
 
 Iterative debubbling of a MetaMetro ToCUMG (totally coloured universal metagenomic graph).
 
+[Reference validation](docs/reference-replay.md) compares 35 configurations against the genomes used to simulate the reads. Targeted splits frequently remove reference-supported alternatives, especially at high-degree junctions. Keep the unedited graph as a control.
+
 The graph is an input. BubbleBlower adopts a ToCUMG from `cfa_to_cdbg` or `load_cdbg`, or binds a coloured graph tensor to the ToCUMG it was built from. It does not assemble unitigs, and a tensor is not turned into another graph. GFA and MEGAHIT FASTG are loaded with MetaMetro's `gfa_to_cfa` and `fastg_to_cfa`.
 
 Strain variation and sequencing error both appear as bubbles: two or more paths between the same source and sink. Greedy and beam search keep an edit only when the colour-aware score rises. MCMC may accept a downhill move and returns the best state it visited.
