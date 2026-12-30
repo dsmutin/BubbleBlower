@@ -159,11 +159,13 @@ In the [order tests](tests/test_edit_order.py), popping two disjoint branches in
 
 Even the same final sequence can carry different evidence. In the [three-unitig test](tests/test_search.py), each sequence has length 8 and the weights are 0.1, 0.5 and 0.9. With zero overlap, both merge orders give 0.50. With overlap 4, the first merged sequence has length 12. Merging left first gives 0.54 and right first gives 0.46. Each pair follows the length rule. The rule does not retain the sum of original lengths across overlapping joins.
 
-For complex MetaMetro graphs, replay alternate first moves with the same budget and seed. Compare oriented paths, sequence lineage, coverage, label sets, member and edge observations, unitig weights and score components. Record the first divergence. Matching bubble counts alone cannot establish equivalence. The small tests above demonstrate the mechanisms. Their frequency and effect on held-out graphs remain open.
+On MetaMetro's 50-bubble graph with `composition`, all 23 eligible first pops converged to one result. Taking the eligible split first left a second topology. After 19 pops the same split's raw gain changed sign because the coverage model is fitted across the entire graph. A local priority cannot predict that change. See the [edit-order audit](docs/edit-order.md) for reproduction commands, the connected example and limits.
+
+Compare topology, lineage and observations independently of generated IDs. Keep blocked first moves separate from accepted alternatives. Treat a budget stop or ambiguous correspondence as insufficient evidence of convergence.
 
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.23.0.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.24.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |
