@@ -1,23 +1,40 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "bubbleblower"
 dynamic = ["version"]
 description = "Iterative debubbling of totally coloured assembly graphs"
-readme = "README.md"
-license = { file = "LICENSE" }
+readme = "docs/package.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "dsmutin"}]
+keywords = ["assembly-graphs", "graph-search", "metagenomics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
 requires-python = ">=3.12"
 # MetaMetro is a required runtime dependency, not on PyPI, and is installed from
 # its pinned commit (6eebd9a, v0.42.0) through environment.yml. `bubbleblower
 # --version` does not import MetaMetro. Resolving a graph does.
 dependencies = [
+    "metametro==0.42.0",
+    "torch>=2.13,<3",
+    "torch-geometric>=2.8,<3",
     "numpy>=2.5",
     "pyyaml>=6.0",
     "matplotlib>=3.10",
     "pillow>=11.3",
 ]
+
+[project.urls]
+Repository = "https://github.com/dsmutin/BubbleBlower"
+Documentation = "https://github.com/dsmutin/BubbleBlower/blob/master/docs/modes.md"
+Issues = "https://github.com/dsmutin/BubbleBlower/issues"
 
 [project.scripts]
 bubbleblower = "bubbleblower.cli:main"
@@ -27,6 +44,7 @@ version = { file = "VERSION" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["bubbleblower", "bubbleblower.*"]
 
 [tool.setuptools.package-data]
 bubbleblower = ["data/*.json"]

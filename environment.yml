@@ -4,7 +4,10 @@ channels:
   - nodefaults
 dependencies:
   - python=3.12.14
-  - setuptools=84.0.0
+  # The conda-forge PyTorch build requires setuptools <82.
+  - setuptools=81.0.0
+  - pytorch-cpu=2.13.0
+  - pytorch_geometric=2.8.0.post1
   - pytest=9.1.1
   - pytest-cov=7.1.0
   - numpy=2.5.3
@@ -16,5 +19,4 @@ dependencies:
       # MetaMetro 0.42.0 (6eebd9a). Editable: a wheel omits VERSION, so import fails.
       # https://github.com/dsmutin/metaMetro
       - "-e git+https://github.com/dsmutin/metaMetro.git@6eebd9a946c0eb9ceee84a628a07f607782ba09d#egg=metametro"
-variables:
-  PYTHONPATH: src
+      - "-e ."

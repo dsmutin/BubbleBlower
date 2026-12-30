@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
 import os
 import subprocess
 import sys
@@ -33,8 +32,6 @@ from bubbleblower.ml_launch import (
 )
 from bubbleblower.search import beam_search, greedy_search, mcmc_search
 from bubbleblower.train_ml_launch import build_dataset, evaluate_bubbles
-
-HAS_PYG = importlib.util.find_spec("torch") is not None and importlib.util.find_spec("torch_geometric") is not None
 
 
 def _neutral_bubble():
@@ -469,27 +466,19 @@ def test_gcn_pyg_backend_dispatch() -> None:
         classify_bubbles_gcn(graph, bubbles, backend="pyg")
     with pytest.raises(ValueError, match="does not match"):
         classify_bubbles_gcn(graph, bubbles, backend="pyg", model=load_default_launch_gcn())
-    if not HAS_PYG:
-        pyg_shell = copy.deepcopy(load_default_launch_gcn())
-        pyg_shell.backend = "pyg"
-        pyg_shell.model_version = "gcn-pyg-1"
-        with pytest.raises(ImportError, match="torch"):
-            classify_bubbles_gcn(graph, bubbles, backend="pyg", model=pyg_shell)
-        with pytest.raises(ImportError, match="torch"):
-            train_launch_gcn([(build_launch_cgt(graph, bubbles)[0], {row["source_id"]: 0 for row in build_launch_cgt(graph, bubbles)[0].mapping})], backend="pyg")
-        with pytest.raises(ValueError, match="backend='pyg' needs a trained PyG"):
-            greedy_search(graph, max_iterations=2, mode="gcn_pyg")
-        with pytest.raises(ImportError, match="torch"):
-            greedy_search(graph, max_iterations=2, mode="gcn_pyg", ml_model=pyg_shell)
+    with pytest.raises(ValueError, match="backend='pyg' needs a trained PyG"):
+        greedy_search(graph, max_iterations=2, mode="gcn_pyg")
 
 
 @pytest.mark.mandatory
-@pytest.mark.skipif(not HAS_PYG, reason="torch and torch_geometric are not installed")
-def test_gcn_pyg_trained_model_inference() -> None:  # pragma: no cover - optional dependency
+def test_gcn_pyg_trained_model_inference(tmp_path) -> None:
     train, heldout = build_dataset()
     pairs = [(build_launch_cgt(s.graph, s.bubbles)[0], s.node_labels) for s in train]
     model, _ = train_launch_gcn(pairs, backend="pyg", epochs=200, learning_rate=0.01)
     assert model.backend == "pyg" and model.pyg_state
+    checkpoint = tmp_path / "pyg.json"
+    save_launch_gcn(model, checkpoint)
+    model = load_launch_gcn(checkpoint)
     held = evaluate_bubbles(model, heldout)
     assert held["accuracy"] >= 0.85
     res = greedy_search(strain_bubble(), max_iterations=4, mode="gcn_pyg", ml_model=model)

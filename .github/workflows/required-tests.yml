@@ -8,6 +8,10 @@ on:
 jobs:
   mandatory:
     runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
     defaults:
       run:
         shell: bash -l {0}
@@ -23,6 +27,11 @@ jobs:
           auto-update-conda: true
           activate-environment: bubbleblower
           environment-file: environment.yml
+      - name: Check required Python runtime and graph backend
+        run: |
+          python -m pip check
+          bubbleblower --version
+          python -c "import torch, torch_geometric; from torch_geometric.nn import GCNConv; print(torch.__version__, torch_geometric.__version__)"
       - name: Mandatory pytest
         timeout-minutes: 30
         run: pytest -m mandatory --tb=short

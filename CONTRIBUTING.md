@@ -69,7 +69,11 @@ Starting value: `0.0.1`.
 ```bash
 conda env create -f environment.yml
 conda activate bubbleblower
+python -m pip check
+bubbleblower --version
 ```
+
+PyTorch and PyTorch Geometric are mandatory, including on CPU-only CI. Keep their requirements consistent across the Conda environment, package metadata and recipe. The mandatory PyG test covers training, JSON checkpoint round-trip, held-out classification and search. See [release verification](docs/release.md) and the [mode guide](docs/modes.md).
 
 Optional tools for local `examples/half` runs (`minimap2`) and MP4 resolution videos (`ffmpeg`; GIF works without it) are pinned in `environment-optional.yml` (`conda env update -n bubbleblower -f environment-optional.yml`).
 

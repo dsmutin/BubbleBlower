@@ -1,0 +1,8 @@
+include VERSION LICENSE README.md MANIFEST.md CITATION.cff CHANGELOG.md CONTRIBUTING.md
+include environment.yml environment-optional.yml BubbleBlower.png
+recursive-include docs *.md
+recursive-include cite *.bib *.md
+recursive-include scripts *.py
+include recipe/meta.yaml
+prune tests
+global-exclude *.py[cod]

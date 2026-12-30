@@ -383,13 +383,10 @@ def _softmax(logits: np.ndarray) -> np.ndarray:
 
 
 def _pyg_modules():
-    try:
-        import torch
-        from torch_geometric.nn import GCNConv
-    except ImportError as exc:
-        raise ImportError(
-            "the PyG launch GCN needs torch and torch_geometric; install them or use backend='numpy'"
-        ) from exc
+    """Keep the required ML stack lazy for CLI and graph-only workloads."""
+    import torch
+    from torch_geometric.nn import GCNConv
+
     return torch, GCNConv
 
 

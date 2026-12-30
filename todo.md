@@ -2,6 +2,10 @@
 
 Check a box only after mandatory tests pass. This is the implementation contract.
 
+## Installation and release verification
+
+- [x] Require PyTorch and PyG on CPU, test the PyG checkpoint round trip, document task-specific modes and verify release distributions (VERSION 0.31.0)
+
 ## Graph source
 
 - [x] Edit a MetaMetro ToCUMG (`cfa_to_cdbg` / `load_cdbg`). Do not assemble unitigs in BubbleBlower (VERSION 0.9.0)

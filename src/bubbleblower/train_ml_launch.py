@@ -9,7 +9,7 @@ Dataset
 -------
 Every graph is a BubbleBlower synthetic bubble graph from
 ``generate.generate_bubble_benchmark`` (disjoint error and strain bubbles with
-Poisson coverage). Three variants are built per seed:
+Poisson coverage). The following variants are built per seed:
 
 * ``as_generated``: sample colours as generated.
 * ``composition_like``: colours come from k-means clusters of k-mer
@@ -45,6 +45,7 @@ import argparse
 import hashlib
 import json
 import random
+import shlex
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -371,7 +372,9 @@ def evaluate_bubbles(model: LaunchGcnModel, samples: Sequence[LaunchSample]) -> 
     pred_all: list[int] = []
     per_variant: dict[str, list[int]] = {}
     for sample in samples:
-        _, decisions = classify_bubbles_gcn(sample.graph, sample.bubbles, model=model)
+        _, decisions = classify_bubbles_gcn(
+            sample.graph, sample.bubbles, backend=model.backend, model=model
+        )
         for bubble in sample.bubbles:
             if bubble.bubble_id not in sample.bubble_labels:
                 continue
@@ -449,6 +452,10 @@ def train_default(
         "train_bubble_level": evaluate_bubbles(model, train),
         "heldout_bubble_level": evaluate_bubbles(model, heldout),
     }
+    if backend == "pyg":
+        from importlib.metadata import version
+
+        report.update(torch_version=version("torch"), torch_geometric_version=version("torch-geometric"))
     model.training_metadata = {
         **metadata,
         "seed": seed,
@@ -472,14 +479,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--epochs", type=int, default=DEFAULT_EPOCHS)
     parser.add_argument("--learning-rate", type=float, default=DEFAULT_LEARNING_RATE)
     parser.add_argument("--backend", choices=("numpy", "pyg"), default="numpy")
-    parser.add_argument("--out-dir", type=Path, default=None, help="default: bubbleblower/data")
-    parser.add_argument("--prefix", default="launch_gcn_v1")
-    args = parser.parse_args(argv)
-    out_dir = args.out_dir or default_data_dir()
+    parser.add_argument("--out-dir", type=Path, help="default: bubbleblower/data for NumPy, out/pyg for PyG")
+    parser.add_argument("--prefix")
+    supplied = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(supplied)
+    args.prefix = args.prefix or ("launch_gcn_pyg" if args.backend == "pyg" else "launch_gcn_v1")
+    out_dir = args.out_dir or (Path("out/pyg") if args.backend == "pyg" else default_data_dir())
     out_dir.mkdir(parents=True, exist_ok=True)
-    command = "python -m bubbleblower.train_ml_launch" + (
-        "" if argv is None or not list(argv) else " " + " ".join(argv)
-    )
+    command = shlex.join(["python", "-m", "bubbleblower.train_ml_launch", *supplied])
     model, report = train_default(
         seed=args.seed,
         epochs=args.epochs,

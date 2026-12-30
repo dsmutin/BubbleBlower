@@ -227,7 +227,7 @@ Compare topology, lineage and observations independently of generated IDs. Keep 
 
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.30.0.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.31.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |
@@ -259,7 +259,7 @@ For assembler comparisons, pair each method with its baseline on the same reads,
 
 * **Identity and reversal.** Reordering link IDs can change a signature. Overlapping joins can produce different numeric weights in different orders. In-memory edits carry inverse data. The exported TSV history alone cannot reconstruct every prior state.
 * **Search and reporting.** The default 500-unitig candidate limit can leave a graph unchanged. MCMC's last reported score and some edit counts can describe the trajectory beyond the selected graph. The scoring of interspecies bubbles remains an open question.
-* **MetaMetro integration.** Some trial edits already call MetaMetro. Some split and duplication steps still allocate copies locally. The optional [GCN training path](src/bubbleblower/train_ml_launch.py) generates synthetic graphs and colour variants locally. Reusable training inputs, colour recipes and benchmark scoring belong upstream. The bundled checkpoint demonstrates synthetic training only.
+* **MetaMetro integration.** Some trial edits already call MetaMetro. Some split and duplication steps still allocate copies locally. PyTorch and PyG are required runtime dependencies. The [GCN training path](src/bubbleblower/train_ml_launch.py) generates synthetic graphs and colour variants locally. Reusable training inputs, colour recipes and benchmark scoring belong upstream. The bundled checkpoint demonstrates synthetic training only.
 * **Evaluation.** The [comparison runner](docs/assembler-comparison.md) mixes distinct input cohorts and scoring procedures. The offline contig scorer can credit one ambiguous fragment to several references. A matched comparison with metaSPAdes, MEGAHIT k21 and metaFlye remains open.
 
 ## Development order

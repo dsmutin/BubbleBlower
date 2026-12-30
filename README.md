@@ -11,7 +11,7 @@ The graph is an input. BubbleBlower adopts a ToCUMG from `cfa_to_cdbg` or `load_
 
 Strain variation and sequencing error both appear as bubbles: two or more paths between the same source and sink. Greedy and beam search keep an edit only when the colour-aware score rises. MCMC may accept a downhill move and returns the best state it visited.
 
-[Design and contracts](MANIFEST.md) · [Wiki](https://github.com/dsmutin/BubbleBlower/wiki) · [Version](VERSION)
+[Choose a mode](docs/modes.md) · [Publication notes](docs/publication.md) · [Verify a release](docs/release.md) · [Design and contracts](MANIFEST.md) · [Wiki](https://github.com/dsmutin/BubbleBlower/wiki) · [Version](VERSION)
 
 ## How it works
 
@@ -41,14 +41,16 @@ Debubbling with those edits is to be compared with the assembler's own bubble re
 
 ## Install
 
-Conda is the only supported install:
+Run these commands from the repository root. The supported Conda environment includes the CLI, CPU PyTorch and PyTorch Geometric. Recreate an older environment to pick up the required packages.
 
 ```bash
 conda env create -f environment.yml
 conda activate bubbleblower
+python -m pip check
+bubbleblower --version
 ```
 
-`environment.yml` sets `PYTHONPATH=src` and installs MetaMetro (required at runtime, not on PyPI) from the pinned commit `6eebd9a` (v0.42.0). `bubbleblower --version` works without MetaMetro. Resolving a graph, the default demo, and bootstrap need MetaMetro installed.
+`environment.yml` installs BubbleBlower in editable mode and installs MetaMetro (required at runtime, not on PyPI) from the pinned commit `6eebd9a` (v0.42.0). `bubbleblower --version` works without MetaMetro. Resolving a graph, the default demo, and bootstrap need MetaMetro installed.
 
 Optional external tools live in [`environment-optional.yml`](environment-optional.yml) (`conda env update -n bubbleblower -f environment-optional.yml`): `minimap2` is needed for `examples/half` (from `PATH` or `MINIMAP2`) and `bubbleblower.assembly_metrics` (from `PATH` or its `minimap2` argument), and `ffmpeg` is needed for MP4 resolution videos (`animate_states` still writes GIF without it).
 

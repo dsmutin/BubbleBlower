@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "Cite the exact BubbleBlower revision and the pinned MetaMetro revision used in your analysis."
+title: BubbleBlower
+type: software
+authors:
+  - name: "dsmutin"
+license: MIT
+repository-code: "https://github.com/dsmutin/BubbleBlower"
+abstract: "Reversible editing and comparison of coloured assembly graphs with graph-level, component-level and junction-level search."
+keywords:
+  - assembly graphs
+  - graph search
+  - metagenomics
