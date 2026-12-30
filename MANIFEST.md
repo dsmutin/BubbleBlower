@@ -137,6 +137,8 @@ A high degree signals uncertainty. For `b` branches at a junction with `d` disti
 
 The separate [junction probe](docs/junction-search.md) can test several two-sided distributions at an explicitly selected node, including nodes outside launched bubbles. It keeps temporary losses private, compares a new join or a second nearby split against the original parent, and retains the parent when no complete endpoint qualifies. It preserves the current layer contracts. Never count copied observations as independent evidence. A second k from the same run can reveal a contradiction or leave several alternatives plausible. Lack of a later match is insufficient grounds for deleting a branch. Neither the probe nor its experimental learned ranking changes the automatic launch rule.
 
+The [multi-k search](docs/multik-search.md) can assign an ungrouped physical link to selected copies. An explicit `share_to` map must cover every leftover link exactly once, with its reverse twin implicit. The receiving copies divide the link's coverage and proportional layer weights among themselves. A copied categorical observation still has one origin. Keep the parent if a proposed partition drops a required guide crossing or fails the graph checks. Treat observations across k from the same reads as correlated. Report the cost in extra links and the frequency of declining an edit alongside retained crossings.
+
 ### The simplest split
 
 Read `split_priority` in the reason column of `edit_history.tsv` from left to right. Smaller wins at the first difference.
@@ -221,7 +223,7 @@ Compare topology, lineage and observations independently of generated IDs. Keep 
 
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.27.0.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.28.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |

@@ -1276,6 +1276,7 @@ def split_instance(
     instance_id: str,
     groups: list[list[str]],
     *,
+    share_to: dict[str, tuple[int, ...]] | None = None,
     colour_masks: list[set[int] | list[int] | dict[int, int | bool]] | None = None,
     colour_weights: list[dict[int, float]] | None = None,
 ) -> tuple[AssemblyGraph, Edit]:
@@ -1286,6 +1287,10 @@ def split_instance(
     split in proportion to the grouped link coverage. Optional ``colour_masks``
     (binary 0/1 masks) or ``colour_weights`` (per-colour weights in ``[0, 1]``)
     partition the original unitig's colours across the new instances.
+
+    With `share_to` every ungrouped physical link needs an explicit tuple
+    of destination group indices. Its reverse twin follows automatically.
+    Only recipients share its coverage and proportional colour weights.
     """
     if len(groups) < 2:
         raise ValueError("split needs two groups")
@@ -1310,6 +1315,20 @@ def split_instance(
     groups = split_groups_with_twins(updated, groups)
     moved = {lid for group in groups for lid in group}
     leftover = [lid for lid in incident if lid not in moved]
+    recipients = {}
+    if share_to is not None:
+        for lid, targets in share_to.items():
+            if lid not in leftover:
+                raise ValueError(f"{lid} must be an ungrouped incident link")
+            if (len(targets) < 2 or any(type(i) is not int or not 0 <= i < len(groups) for i in targets)
+                    or len(set(targets)) != len(targets)):
+                raise ValueError("a shared link needs distinct valid destination indices")
+            for twin in _cut_twins(updated, lid):
+                if twin not in leftover or twin in recipients:
+                    raise ValueError("a physical link can only be shared once")
+                recipients[twin] = tuple(sorted(targets))
+        if set(recipients) != set(leftover):
+            raise ValueError("explicit routing must account for every incident link")
     weight_total = sum(weights)
     snapshot = {
         "unitig": copy.deepcopy(unitig),
@@ -1415,15 +1434,22 @@ def split_instance(
                 updated.link_coverage[link_id],
                 preserve_id=link_id,
             )
+    link_fractions = {}
     for link_id in leftover:
         original = updated.link(link_id)
         total = updated.link_coverage[link_id]
-        for index, new_id in enumerate(new_ids):
+        indices = recipients.get(link_id, tuple(range(len(new_ids))))
+        shares = [weights[i] for i in indices]
+        if not any(shares):
+            shares = [1.0] * len(indices)
+        subtotal = sum(shares)
+        link_fractions[link_id] = shares
+        for index, share in zip(indices, shares, strict=True):
             _schedule_link(
                 original,
-                new_id,
-                total * weights[index] / weight_total,
-                preserve_id=link_id if index == 0 else None,
+                new_ids[index],
+                total * share / subtotal,
+                preserve_id=link_id if index == indices[0] else None,
             )
 
     proposal = EditProposal(
@@ -1471,7 +1497,14 @@ def split_instance(
         updated.link_coverage[added_id] = info["coverage"]
         copied_links[info["origin"]].append(added_id)
     updated.cdbg.color_weights = copy.deepcopy(snapshot["provenance"]["color_weights"])
-    ColourTransfer(updated).split(unitig, new_ids, weights, copied_links, explicit=colour_weights is not None)
+    if share_to is not None:
+        snapshot["share_to"] = recipients
+        snapshot["link_copies"] = copied_links
+        for parent, copies in copied_links.items():
+            for child in copies:
+                link_parents[child] = parent
+    ColourTransfer(updated).split(unitig, new_ids, weights, copied_links,
+                                  link_fractions=link_fractions, explicit=colour_weights is not None)
     if colour_masks is not None or colour_weights is not None:
         drop_weights_outside_colours(updated.cdbg, kind="cdbg")
     if preserved_link_ids and snapshot["annotations"]:

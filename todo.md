@@ -22,6 +22,7 @@ Check a box only after mandatory tests pass. This is the implementation contract
 - [x] Add opt-in fragmentation checks and match both ends of a repeat by a selected colour namespace (VERSION 0.25.0)
 - [x] Rank by unresolved walks and physical branching with local and global score checks. Preview reversible split and adjacent merge transactions in [continuity search](docs/continuity.md) (VERSION 0.26.0)
 - [x] Compare bounded two-sided route assignments with exhaustive search and check candidate paths across two assembly stages. Probe two edits at a named junction and evaluate a one-step ranking policy offline (VERSION 0.27.0)
+- [x] Route selected links to subsets of split copies and compare beam and UCT with multi-k witnesses and reversible component replay (VERSION 0.28.0)
 - [ ] Evaluate selective link sharing and abstention on junctions with independent positive and negative evidence.
 - [ ] Evaluate paired routing and competing merge proposals with independent junction truth. Separate copied labels from independent support.
 - [ ] Bin contigs and isolated sequences by selected observed layers with pre-split ancestry, an unassigned state and held-out evaluation.

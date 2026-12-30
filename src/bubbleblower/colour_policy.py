@@ -68,7 +68,8 @@ class ColourTransfer:
         self.graph.cdbg.color_weights = kept
 
     def split(self, source, children: list[str], shares: list[float],
-              links: dict[str, list[str]], *, explicit: bool = False) -> None:
+              links: dict[str, list[str]], *, link_fractions: dict[str, list[float]] | None = None,
+              explicit: bool = False) -> None:
         """Transfer measurements to copies in group order, including internal edges."""
         graph = self.graph
         parent = source.unitig_id
@@ -96,7 +97,8 @@ class ColourTransfer:
                 out.append(row)
                 continue
             cid = int(row["color_id"])
-            parts = apply_split(self.policy(cid), float(row["weight"]), fractions=shares)
+            fractions = (link_fractions or {}).get(key[1], shares) if key[0] == "edge" else shares
+            parts = apply_split(self.policy(cid), float(row["weight"]), fractions=fractions)
             for target, part in zip(ids, parts, strict=True):
                 out.append(dict(row, target_id=target, weight=format_weight(part)))
         graph.cdbg.color_weights = out
