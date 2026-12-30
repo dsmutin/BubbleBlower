@@ -742,11 +742,14 @@ def merge_adjacent(
     *,
     copy_graph: bool = True,
     union_colours: bool = False,
+    allow_uncoloured: bool = False,
 ) -> tuple[AssemblyGraph, Edit]:
     """Collapse one link into a single unitig.
 
     The source must have only this outgoing link and the target only this
     incoming link. By default colours must be equal and non-empty.
+    An explicit allow_uncoloured permits topology-only joins on graphs
+    with no colour dictionary and no endpoint colours.
     ``union_colours`` keeps both colour sets on the joined unitig.
     The stored overlap is consumed. A missing overlap is refused.
     ``copy_graph`` is false when the caller already holds the only copy
@@ -830,7 +833,9 @@ def merge_adjacent(
         raise ValueError(f"{link_id} is missing its reverse twin")
     left = updated.unitig(link.source)
     right = updated.unitig(link.target)
-    if union_colours:
+    if allow_uncoloured and not updated.cdbg.colors and not left.color_ids and not right.color_ids:
+        joined_colours = []
+    elif union_colours:
         joined_colours = sorted(set(left.color_ids) | set(right.color_ids))
         if not joined_colours:
             raise ValueError("adjacent colour-union merge requires non-empty colours")

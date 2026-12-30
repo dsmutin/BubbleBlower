@@ -139,6 +139,8 @@ The separate [junction probe](docs/junction-search.md) can test several two-side
 
 The [multi-k search](docs/multik-search.md) can assign an ungrouped physical link to selected copies. An explicit `share_to` map must cover every leftover link exactly once, with its reverse twin implicit. The receiving copies divide the link's coverage and proportional layer weights among themselves. A copied categorical observation still has one origin. Keep the parent if a proposed partition drops a required guide crossing or fails the graph checks. Treat observations across k from the same reads as correlated. Report the cost in extra links and the frequency of declining an edit alongside retained crossings.
 
+The [sequence probe](docs/sequence-search.md) can retain a temporarily worse split, pop or adjacent merge in a private trajectory. Count the moves and every attempt, including rollout moves. Apply the structural and score checks to any candidate stopping point relative to the original graph. Follow the initial neighbours through copies and ordered joins before checking required crossings. Keep all inverse edits together. With no acceptable endpoint return the parent. Topology-only joins on graphs without a colour dictionary require explicit opt-in and must never manufacture colours.
+
 ### The simplest split
 
 Read `split_priority` in the reason column of `edit_history.tsv` from left to right. Smaller wins at the first difference.
@@ -223,7 +225,7 @@ Compare topology, lineage and observations independently of generated IDs. Keep 
 
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.28.0.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.29.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |
