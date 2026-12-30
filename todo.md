@@ -4,6 +4,8 @@ Check a box only after mandatory tests pass. This is the implementation contract
 
 ## Installation and release verification
 
+- [x] Protect observed and low-depth crossings, route selected link copies, allow abstention and compare the resulting plans with reference paths (VERSION 0.33.0)
+
 - [x] Compare fixed, global and targeted searches with simulator references, frozen PyG ordering, seed repeats and per-site budget matching (VERSION 0.32.0)
 
 - [x] Require PyTorch and PyG on CPU, test the PyG checkpoint round trip, document task-specific modes and verify release distributions (VERSION 0.31.0)

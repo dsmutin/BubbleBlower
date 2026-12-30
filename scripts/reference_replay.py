@@ -8,16 +8,18 @@ from pathlib import Path
 from time import perf_counter
 
 from metametro.formats.cfa.io import load_cfa
-from metametro.contracts.assembly import fastg_to_cfa
+from metametro.contracts.assembly import fastg_to_cfa, read_fastq
 
 from bubbleblower.contigs import contig_sequences
 from bubbleblower.detect import detect_bubbles
+from bubbleblower.edits import revert
 from bubbleblower.graph import semantic_signature
 from bubbleblower.junction import _arms, junction_beam
 from bubbleblower.ml_launch import load_launch_gcn
 from bubbleblower.modes import resolve_mode
+from bubbleblower.repeat_routes import crossing_words
 from bubbleblower.search import greedy_search, beam_search, mcmc_search, _classify_and_launch
-from bubbleblower.sequence_search import sequence_search
+from bubbleblower.sequence_search import sequence_search, through_pairs, repeat_split
 from bubbleblower.structure import _edges, structure
 from scripts.replay_multik import _components, _component
 
@@ -83,7 +85,7 @@ def inputs(args):
     grouped = defaultdict(list)
     if sites is None:
         for part in sorted(set(map(frozenset, parts.values())), key=lambda p: (-len(p), min(p))):
-            if len(part) > 500:
+            if len(part) > getattr(args, 'limit', 500):
                 continue
             g = _component(cfa, part)
             for u in g.cdbg.unitigs:
@@ -92,20 +94,42 @@ def inputs(args):
                     grouped[min(part)].append((u.members[0], sum(map(len, arms))))
         # All degree five or higher, first four degree-four controls per component.
         for key, rows in grouped.items():
-            grouped[key] = sorted(r for r in rows if r[1] > 4) + sorted(r for r in rows if r[1] == 4)[:4]
+            take = None if getattr(args, 'all_sites', False) else 4
+            grouped[key] = sorted(r for r in rows if r[1] > 4) + sorted(r for r in rows if r[1] == 4)[:take]
     else:
         controls = 0
         for uid, degree in sorted(sites.items()):
-            if len(parts[uid]) > 500 or degree < 5 or (degree == 5 and controls >= 4):
+            if len(parts[uid]) > getattr(args, 'limit', 500) or degree < 5 or (degree == 5 and controls >= 4):
                 continue
             controls += degree == 5
             grouped[min(parts[uid])].append((uid, degree))
     if not grouped:
         raise ValueError('empty cohort')
     for key, rows in grouped.items():
+        if getattr(args, 'focus', None):
+            rows = [(u, d) for u, d in rows if u == args.focus]
+            if not rows:
+                continue
         g = _component(cfa, parts[key])
         g.validate()
         yield key, g, rows
+
+
+def read_counts(words, paths):
+    """Scan input reads in both orientations. No identifiers enter the counts."""
+    import ahocorasick
+    counts = Counter()
+    if not words:
+        return counts
+    matcher = ahocorasick.Automaton()
+    for word in sorted(words):
+        matcher.add_word(word, word)
+        matcher.add_word(reverse(word), word)
+    matcher.make_automaton()
+    for path in paths:
+        for _, seq in read_fastq(path, allow_interleaved=True):
+            counts.update({w for _, w in matcher.iter(seq)})
+    return counts
 
 
 def whole(g, name, mode, model, args):
@@ -135,7 +159,16 @@ def predict(args):
                     matched[row['uid'], row['backend']] = row['attempts']
         if not matched:
             raise ValueError('no beam budgets')
-    for component, g, rows in inputs(args):
+    cohort = inputs(args)
+    aware = args.panel in ('aware', 'direct')
+    if aware:
+        if not args.reads or len({p.resolve() for p in args.reads}) != len(args.reads):
+            raise ValueError('supply distinct input FASTQ files')
+        cohort = list(cohort)
+        words = {u: crossing_words(g, g.unitig_id_for_member(u))
+                 for _, g, rows in cohort for u, _ in rows}
+        counts = read_counts(set().union(*words.values()), args.reads)
+    for component, g, rows in cohort:
         if component in args.skip_component:
             continue
         parent = semantic_signature(g)
@@ -151,7 +184,7 @@ def predict(args):
         ctr = {u: g.unitig_id_for_member(u) for u, _ in rows}
         cache = {}
 
-        def record(scope, name, backend, h, start, result=None, focus=None):
+        def record(scope, name, backend, h, start, result=None, focus=None, extra=None):
             elapsed = perf_counter() - start
             h.validate()
             if semantic_signature(g) != parent:
@@ -172,7 +205,7 @@ def predict(args):
                            attempts=getattr(result, 'attempts', None),
                            inference=getattr(result, 'inference_states', None),
                            reordered=getattr(result, 'reordered_states', None),
-                           crossings=crossings[u], contigs=sequences)
+                           crossings=crossings[u], contigs=sequences, **(extra or {}))
 
         yield from record('control', 'retain', 'fixed', g, perf_counter())
         if args.panel in ('global', 'both'):
@@ -185,26 +218,54 @@ def predict(args):
                 t = perf_counter()
                 h = resolve_mode(g, name)
                 yield from record('control', name, 'fixed', h, t)
-        if args.panel in ('local', 'both', 'repeat'):
+        if args.panel in ('local', 'both', 'repeat', 'aware', 'paths', 'direct'):
             for u, d in rows:
                 uid = ctr[u]
                 sides = _arms(g, uid)
                 if not sides or sum(map(len, sides)) != d:
                     raise ValueError('junction changed during compaction')
-                for routing in (() if args.panel == 'repeat' else ('exclusive', 'shared', 'mcts')):
+                for routing in (('exclusive', 'shared', 'mcts') if args.panel in ('local', 'both') else ()):
                     t = perf_counter()
                     r = junction_beam(g, uid, routing=routing, seed=args.seed, max_trials=args.budget)
                     yield from record('routing', routing, 'fixed', r.graph, t, r, u)
-                for policy in (('mcts',) if args.panel == 'repeat' else ('beam', 'mcts')):
-                    for net in (None, model):
+                policies = ('mcts',) if args.panel == 'repeat' else ('beam', 'mcts')
+                if args.panel == 'direct':
+                    policies = ('split',)
+                for policy in policies:
+                    for net in ((None,) if policy == 'split' else (None, model)):
                         t = perf_counter()
                         backend = 'pyg' if net else 'plain'
                         budget = matched[u,backend] if matched else args.budget
-                        r = sequence_search(g, uid, policy=policy, depth=args.depth, width=4,
-                                            seed=args.seed, budget=budget, max_instances=524,
-                                            objective='length', allow_completed_components=True,
-                                            allow_uncoloured=not g.cdbg.colors, ml_model=net)
-                        yield from record('local', policy, backend, r.graph, t, r, u)
+                        spans = {pair: counts[w] for w, pair in words[u].items()} if aware else None
+                        if policy == 'split':
+                            r = repeat_split(g, uid, spans, min_depth=args.min_depth,
+                                             max_instances=args.limit+24, max_extra=args.max_extra)
+                        else:
+                            r = sequence_search(g, uid, policy=policy, depth=args.depth, width=4,
+                                                seed=args.seed, budget=budget, max_instances=args.limit+24,
+                                                spanning=spans, min_depth=args.min_depth,
+                                                max_extra=args.max_extra if aware else 2,
+                                                objective='length', allow_completed_components=True,
+                                                allow_uncoloured=not g.cdbg.colors, ml_model=net)
+                        extra = {}
+                        if aware:
+                            kept = through_pairs(g, r.graph, uid, r.edits)
+                            if not r.repeat.protected <= kept:
+                                raise RuntimeError('protected crossing lost')
+                            restored = r.graph
+                            for edit in reversed(r.edits):
+                                restored = revert(restored, edit)
+                            if semantic_signature(restored) != parent:
+                                raise RuntimeError('rollback failed')
+                            first = r.edits[0] if r.edits else None
+                            extra = dict(spans=sum(spans.values()), seen=sum(n > 0 for n in spans.values()),
+                                         protected=len(r.repeat.protected), pairs=len(kept),
+                                         plans=len(r.repeat.plans),
+                                         shared_plans=sum(bool(p.shared) for p in r.repeat.plans),
+                                         shared=int(bool(first and first.payload.get('share_to'))),
+                                         outcome=r.abstention or 'edited')
+                        yield from record('aware' if aware else 'local', policy, backend,
+                                          r.graph, t, r, u, extra)
 
 
 def main():
@@ -217,15 +278,25 @@ def main():
     parser.add_argument('--depth', type=int, default=6)
     parser.add_argument('--budget', type=int, default=48)
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--panel', choices=('local', 'global', 'both', 'repeat', 'launches'),
+    parser.add_argument('--panel', choices=('local', 'global', 'both', 'repeat', 'launches', 'aware', 'paths', 'direct'),
                         default='both', help='Repeat runs only MCTS. Launches audits initial classifiers.')
+    parser.add_argument('--reads', type=Path, nargs='+', help='Original FASTQ files for the aware panel.')
+    parser.add_argument('--min-depth', type=int, default=3)
+    parser.add_argument('--max-extra', type=int, default=12, help='Extra physical links in the aware panel.')
+    parser.add_argument('--limit', type=int, default=500, help='Maximum size of the intact input component.')
+    parser.add_argument('--focus', help='Run one preselected CFA site per shard.')
+    parser.add_argument('--all-sites', action='store_true', help='Include all CFA degree-four sites.')
     parser.add_argument('--classifiers', choices=CLASSIFIERS, nargs='+', default=CLASSIFIERS)
     parser.add_argument('--skip-fixed', action='store_true', help='Skip fixed heuristics for sharded runs.')
     parser.add_argument('--skip-component', action='append', default=[],
                         help='Skip a component already completed in another shard.')
     args = parser.parse_args()
+    emitted = False
     for row in predict(args):
+        emitted = True
         print(json.dumps(row, allow_nan=False, separators=(',', ':')), flush=True)
+    if not emitted:
+        parser.error('no eligible focus in the selected cohort')
 
 
 if __name__ == '__main__':

@@ -139,7 +139,8 @@ def main():
     hits = match_references(paths, queries)
     results = list(score(rows, parents, endpoints, hits))
     with args.output.open('w', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=list(results[0]), delimiter='\t')
+        writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for row in results for k in row)),
+                                delimiter='\t')
         writer.writeheader()
         writer.writerows(results)
     files = paths + args.predictions + ([args.abundance] if args.abundance else [])

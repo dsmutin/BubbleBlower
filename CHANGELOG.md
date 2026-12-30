@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Add [repeat-aware splitting](docs/repeat-aware.md) to trajectory beam and MCTS, explicit refusals, selective link copies and a one-step comparison. Existing calls keep their behaviour.
+* Compare planned routes with and without sharing and replay accepted edits separately from reference scoring.
+
+## 0.32.0
+
 * Add optional frozen GCN move ordering to trajectory beam and MCTS, with inference and reordering counts. The default search remains unchanged.
 * Add a [reference replay](docs/reference-replay.md) with separate prediction and scoring commands, matched search budgets and a check of repeated seeds.
 

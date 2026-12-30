@@ -16,6 +16,7 @@ from bubbleblower.graph import AssemblyGraph
 from bubbleblower.junction import _arms
 from bubbleblower.ml_launch import classify_bubbles_gcn
 from bubbleblower.route_mcts import RouteTree
+from bubbleblower.repeat_routes import RepeatDecision, repeat_plans
 from bubbleblower.score import score_graph
 from bubbleblower.search import _branch_coverage, _groups_for
 from bubbleblower.structure import _edges, end_degrees, structural_veto, structure
@@ -51,6 +52,8 @@ class SequenceResult:
     simulations: int = 0
     inference_states: int = 0
     reordered_states: int = 0
+    repeat: RepeatDecision | None = None
+    abstention: str | None = None
 
 
 @dataclass
@@ -71,11 +74,20 @@ class _State:
 def _moves(state, support, width, max_extra, max_instances, model=None, result=None):
     g = state.graph
     active = state.active
+    repeat = result.repeat if result is not None else None
+    if repeat is not None and not state.edits:
+        uid, = active
+        return [("split", uid, [list(g) for g in p.groups], dict(p.shared))
+                for p in repeat.plans]
     pops, splits, joins = [], [], []
     routed = set()
     degree = end_degrees(g)
     for uid in sorted(active, key=lambda x: (-degree[x, 0]-degree[x, 1], x)):
         sides = _arms(g, uid)
+        if repeat is not None and sides:
+            # A second repeat needs its own evidence in the new coordinates.
+            routed.add(uid)
+            continue
         if not sides or len(g.cdbg.unitigs) + min(map(len, sides)) - 1 > max_instances:
             continue
         flows = [{lid: g.node_coverage[v] for lid, v in side.items()} for side in sides]
@@ -144,11 +156,40 @@ def _apply(g, move, allow_uncoloured):
     return split_instance(g, uid, groups, share_to=shared)
 
 
+def repeat_split(graph: AssemblyGraph, uid: str, spanning, *, support=(), min_depth=3,
+                 width=4, max_instances=500, max_extra=2) -> SequenceResult:
+    """Apply one read-based split without the trajectory score or branch veto.
+
+    This experimental control selects the most selective feasible plan,
+    breaking ties by fewer copies and then fewer groups. It may add branches.
+    For structural and score checks use sequence_search with spanning instead.
+    """
+    graph.validate()
+    if type(max_instances) is not int or len(graph.cdbg.unitigs) > max_instances:
+        raise ValueError("invalid instance limit")
+    sides = _arms(graph, uid)
+    if not sides:
+        raise ValueError("expected a two-sided junction")
+    decision = repeat_plans(sides, spanning, required=support, min_depth=min_depth,
+                            width=width, max_extra=max_extra,
+                            max_groups=max_instances - len(graph.cdbg.unitigs) + 1)
+    for plan in decision.plans:
+        child, edit = split_instance(graph, uid, [list(g) for g in plan.groups],
+                                     share_to=dict(plan.shared))
+        actual = through_pairs(graph, child, uid, (edit,))
+        if actual != plan.kept or not decision.protected <= actual:
+            raise RuntimeError("repeat routing did not preserve the requested crossings")
+        return SequenceResult(child, (edit,), trace=[dict(parent=None, op="split", copies=plan.copies)],
+                              selected=0, attempts=1, repeat=decision)
+    return SequenceResult(graph.copy(), repeat=decision, abstention=decision.reason)
+
+
 def sequence_search(
     graph: AssemblyGraph, uid: str, *, policy="mcts", support=(), depth=4, width=4,
     budget=64, seed=42, max_instances=500, max_extra=2, min_gain=0.001,
     allow_uncoloured=False, monotone=False, objective="legacy", hints=(),
     audit_lengths=False, allow_completed_components=False, ml_model=None,
+    spanning=None, min_depth=3,
 ) -> SequenceResult:
     """Compare UCT and beam over the same legal edits. Support uses neighbour unitig IDs.
 
@@ -166,6 +207,12 @@ def sequence_search(
     An optional frozen launch GCN orders moves by the split versus collapse
     probability margin. Adjacent joins are neutral. It cannot change the
     legal move set, objective or endpoint checks.
+
+    Supplying spanning read counts keyed by frozensets of opposite original
+    neighbours enables repeat-aware first splits. Empty counts abstain.
+    Preserve observed pairs and all pairs incident to arms below min_depth.
+    Every accepted endpoint must remove at least one unprotected crossing.
+    Passing None keeps the original routing and acceptance rules.
     """
     if ml_model is not None and ml_model.backend not in ("numpy", "pyg"):
         raise ValueError("unknown launch model backend")
@@ -195,6 +242,15 @@ def sequence_search(
         raise ValueError("expected a two-sided junction and opposite neighbour pairs")
     root = _State(graph, {uid})
     result = SequenceResult(graph.copy())
+    if spanning is not None:
+        initial_pairs = through_pairs(graph, graph, uid, ())
+        result.repeat = repeat_plans(_arms(graph, uid), spanning, required=guides,
+                                     width=width, max_extra=max_extra, min_depth=min_depth,
+                                     max_groups=max_instances - len(graph.cdbg.unitigs) + 1)
+        if not result.repeat.plans:
+            result.abstention = result.repeat.reason
+            return result
+        result.abstention = "no_eligible_endpoint"
     scope = ComponentScores(graph)
     base = score_graph(graph).total
     initial_lengths = None
@@ -243,6 +299,10 @@ def sequence_search(
             veto = None
         if lost:
             veto = "missing_guide_crossing"
+        elif result.repeat and not result.repeat.protected <= kept:
+            veto = "missing_repeat_crossing"
+        elif result.repeat and not kept < initial_pairs:
+            veto = "no_repeat_resolution"
         elif not veto and walks < 0:
             veto = "more_unresolved_walks"
         elif not veto and min(local, gain) <= min_gain:
@@ -263,6 +323,7 @@ def sequence_search(
             rank = (details["utility"], *rank)
         if not veto and (best is None or rank > best):
             best = rank
+            result.abstention = None
             result.graph, result.edits, result.selected = g, edits, index
         active = (node.active - set(edit.source_ids)) | set(edit.target_ids)
         touched = set(edit.source_ids)

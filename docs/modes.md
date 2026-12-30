@@ -15,6 +15,7 @@ Choose the task first. The CLI controls how BubbleBlower searches a graph. The P
 | Explore a stochastic trajectory | `--search mcmc` | May accept a lower score. Inspect the returned graph separately from the last recorded state. |
 | Estimate how often edits recur | `--bootstrap` with a search | Report the seed, axes, replicate count and layers. Recurrence measures stability. |
 | Inspect a difficult junction | `junction_beam` or `sequence_search` in Python | Inspect the unmodified parent, selected edits and rejected alternatives. |
+| Preserve alternative routes across a repeat | [`sequence_search(..., spanning=counts)`](repeat-aware.md) | Check protected neighbour pairs, the copy budget and the reason for abstention. Use `repeat_split` only for a one-step comparison without structural checks. |
 | Compare launch classifiers | `mode=` in Python | Use the same input and search settings. Record the model and checkpoint. |
 
 ### CLI examples
