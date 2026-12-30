@@ -93,7 +93,8 @@ def _digest(obj) -> str:
 
 def _origins(initial, edits):
     roots = {unit.unitig_id: (unit.unitig_id,) for unit in initial.cdbg.unitigs}
-    for edit in edits:
+    primitives = (part for step in edits for part in step.payload.get("parts", (step,)))
+    for edit in primitives:
         pieces = [roots.pop(uid) for uid in edit.source_ids]
         if edit.edit_type == "merge" and edit.target_ids[0] in edit.source_ids:
             pieces.sort()

@@ -23,7 +23,7 @@ Strain variation and sequencing error both appear as bubbles: two or more paths 
 
 Graph-only modes `kmer_divergence` and `colour_topology` are fixed thresholds on sequence and colour. They label a simple bubble as error, variation, or multi, then pop, retain, or split. They are not a trained model.
 
-[Component search](docs/component-search.md) ranks moves locally and checks them globally. The experimental `balanced` mode also screens for fragmentation. The [edit-order audit](docs/edit-order.md) replays alternative first moves and explains when a split stops improving the global score. Start with `python -m bubbleblower.order_audit bubble_strain_3_n50 --layer composition --trace-splits`.
+[Component search](docs/component-search.md) ranks moves locally and checks them globally. The experimental `balanced` mode screens for fragmentation. [`continuity`](docs/continuity.md) ranks surviving edits by unresolved paths and can accept a split and an adjacent merge together. The [edit-order audit](docs/edit-order.md) replays alternative first moves and explains when a split stops improving the global score. Start with `python -m bubbleblower.order_audit bubble_strain_3_n50 --layer composition --trace-splits`.
 
 ## What the implementation is expected to do
 
@@ -54,7 +54,7 @@ bubbleblower --cdbg path/to/cdbg --out-dir out --bootstrap 20 --bootstrap-axes r
 bubbleblower -o result.json
 ```
 
-With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `component`, `balanced`, `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, pass either a CDBG directory holding `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`), or a MetaMetro bench directory (or its `cdbg/` beside a sibling `../cfa/`) so coverage is adopted from the CFA. Otherwise the CLI stops with a `ValueError` naming the missing table.
+With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `component`, `balanced`, `continuity`, `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, pass either a CDBG directory holding `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`), or a MetaMetro bench directory (or its `cdbg/` beside a sibling `../cfa/`) so coverage is adopted from the CFA. Otherwise the CLI stops with a `ValueError` naming the missing table.
 
 ### Bootstrap confidence (`--bootstrap B`)
 

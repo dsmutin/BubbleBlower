@@ -140,7 +140,7 @@ Read `split_priority` in the reason column of `edit_history.tsv` from left to ri
 3. **Ambiguous branches.** Count groups whose endpoint link carries no colour of the parent exclusive to that group. A missing label gives no evidence for separation. This looks only at the endpoint. The launch rule uses whole paths.
 4. **Flow mismatch.** Divide the absolute difference between parent coverage and summed group coverage by the larger of the two. Two zeros give zero.
 
-The priority orders the ends before scoring and breaks exact ties between split proposals in greedy and beam search. A better adjusted score still wins. Equal keys retain enumeration order, usually source first within one bubble. A deadline can truncate enumeration.
+The priority orders the ends before scoring and breaks exact ties between split proposals in greedy and beam search. In the default greedy search a better adjusted score still wins. Equal keys retain enumeration order, usually source first within one bubble. A deadline can truncate enumeration.
 
 | Strategy | Selection in one round |
 | --- | --- |
@@ -152,14 +152,22 @@ Under the default launch rule the adjustment is `6 × (p_error − p_strain)` fo
 
 ### Local ranking with a global check
 
-The default remains global greedy search. Two experimental [search modes](src/bubbleblower/search.py) recompute weak components after each accepted change. Direction matters for the score even though a link connects its endpoints for component membership.
+The default remains global greedy search. Three experimental [search modes](src/bubbleblower/search.py) recompute weak components after each accepted change. Direction matters for the score even though a link connects its endpoints for component membership.
 
 1. Score the parent component, then all its surviving and newly created unitigs together. If the edit separates the component, every fragment stays in this comparison. Refit the coverage model on that scope.
 2. In `component` mode require raw and adjusted local gain to exceed the minimum. Apply the same two gates to the entire graph. Rank survivors by adjusted local gain and retain the whole-graph score in history. If the local favourite fails globally, the next eligible move can win.
 3. In `balanced` mode also reject a new isolate, a split that fails to reduce physical branching, or a new break or open end while the affected region still branches. Compacting a complete line into one unitig is allowed. Branching is the sum of connections beyond the first on each physical end.
-4. With `--search balanced --route-by sample`, try pairing incoming and outgoing links instead of copying the opposite side. Require the same distinct set of single labels on the two sides, one physical connection per label per side, consistent reverse twins and a complete assignment. Otherwise the ordinary proposal still faces the structural checks. This option routes links only. It never infers a bin or turns an input label into ground truth.
+4. With `--route-by sample` in `balanced` or `continuity`, try pairing incoming and outgoing links instead of copying the opposite side. Require the same distinct set of single labels on the two sides, one physical connection per label per side, consistent reverse twins and a complete assignment. Otherwise the ordinary proposal still faces the structural checks. This option routes links only. It never infers a bin or turns an input label into ground truth.
 
-See the [component comparison](docs/component-search.md) for controlled runs and limitations.
+5. In [`continuity` mode](docs/continuity.md), count maximal unambiguous walks that still belong to branched components. Reject increases. Among eligible candidates prefer the greatest decrease, then the largest reduction in physical branch excess, then the highest adjusted local gain. Keep the `balanced` checks and the original local and global score thresholds.
+
+### One split and one adjacent merge
+
+Only `continuity` previews this pair. A split launch may expose a forward join on a previously branched physical end. Try contracting that join on a private copy even when the split alone loses score. Require one new copy, one external neighbour, unique physical ends, a recorded overlap and all ordinary adjacent merge checks. Respect the instance limit at the intermediate state. A blocked launch stays blocked.
+
+Compare the finished pair with the original parent in both scoring scopes. Charge the split adjustment once. Require a strict reduction in physical branch excess. Apply each layer's split policy first and its adjacent merge policy second. Routing never changes the layer policies. Keep both primitive proposals, in order, and invert them in reverse order. A `split_merge` counts as one accepted state transition and two primitive operations. The standalone split competes separately under all its usual checks.
+
+See the [component comparison](docs/component-search.md) and [continuity comparison](docs/continuity.md) for controlled runs and limitations.
 
 ## Colour contracts
 
@@ -207,7 +215,7 @@ Compare topology, lineage and observations independently of generated IDs. Keep 
 
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.25.0.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.26.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |

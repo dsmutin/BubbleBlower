@@ -315,7 +315,7 @@ def _run_one_replicate(payload: dict) -> BootstrapReplicateSummary:
     else:
         found = greedy_search(
             graph,
-            ranking=search if search in {"component", "balanced"} else "global",
+            ranking=search if search in {"component", "balanced", "continuity"} else "global",
             max_iterations=max_iterations,
             mode=mode,
             max_runtime_s=max_runtime_s,
@@ -386,11 +386,11 @@ def run_bootstrap(
     if unknown:
         raise ValueError(f"unknown bootstrap axis: {unknown}; valid axes: {VALID_AXES}")
     normalized_search = "greedy" if search == "none" else search
-    if normalized_search not in {"greedy", "component", "balanced", "beam", "mcmc"}:
+    if normalized_search not in {"greedy", "component", "balanced", "continuity", "beam", "mcmc"}:
         raise ValueError(f"unknown search: {search}")
     if axes_tuple == ("seed",) and normalized_search != "mcmc":
         raise ValueError(
-            "seed-only bootstrap requires search='mcmc'; greedy, component, balanced and beam search are deterministic and need 'reads' or 'namespaces'"
+            "seed-only bootstrap requires search='mcmc'; greedy, component, balanced, continuity and beam search are deterministic and need 'reads' or 'namespaces'"
         )
     if graph is None and bench_name is None:
         raise ValueError("provide either graph or bench_name")

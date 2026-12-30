@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 
 from bubbleblower.classify import LaunchDecision, Posterior, choose_launch_action, classify_bubble
 from bubbleblower.components import ComponentScores
+from bubbleblower.continuity import split_merges, unresolved_walks
 from bubbleblower.detect import Bubble, detect_bubbles
 from bubbleblower.edits import (
     Edit, cut_link, merge_adjacent, merge_instances, paired_split_groups, pop_branch, split_groups_with_twins, split_instance,
@@ -24,7 +25,7 @@ from bubbleblower.features import extract_features
 from bubbleblower.graph import AssemblyGraph, normalize_orientation
 from bubbleblower.ml_launch import FORBIDDEN_COLOUR_NAMESPACES, GCN_MODES, LaunchGcnModel, classify_bubbles_gcn
 from bubbleblower.score import Score, score_graph
-from bubbleblower.structure import structural_veto, structure
+from bubbleblower.structure import end_degrees, structural_veto, structure
 
 # Soft weight: classifier informs the optimiser, it does not pop.
 _POSTERIOR_WEIGHT = 6.0
@@ -755,15 +756,17 @@ def greedy_search(
     improvement and rank survivors by adjusted local gain. Optional candidate_trace
     records both gains, including diagnostics for locally rejected candidates.
     Ranking "balanced" also screens physical unitig ends for fragmentation.
+    "continuity" ranks eligible transactions by fewer unresolved walks, then
+    less physical branching, then adjusted local gain. Split + join counts once.
 
     When ``frames`` is given, it receives a copy of the graph before the
     search and a copy after every accepted edit.
     """
     if route_by is not None:
-        if ranking != "balanced":
-            raise ValueError("route_by requires balanced ranking")
+        if ranking not in {"balanced", "continuity"}:
+            raise ValueError("route_by requires balanced or continuity ranking")
         _routing_palette(graph, route_by)
-    if ranking not in {"global", "component", "balanced"}:
+    if ranking not in {"global", "component", "balanced", "continuity"}:
         raise ValueError(f"unknown greedy ranking: {ranking}")
     if ranking != "global" and (min_score_gain < 0 or not math.isfinite(min_score_gain)):
         raise ValueError("component ranking requires a finite nonnegative min_score_gain")
@@ -812,7 +815,10 @@ def greedy_search(
         best_graph: AssemblyGraph | None = None
         best_edit: Edit | None = None
         best_score: Score | None = None
-        best_delta = min_score_gain
+        best_rank = None
+        continuity = ranking == "continuity"
+        parent_degrees = end_degrees(current) if continuity else None
+        parent_walks = {}
         scored_any = False
         seen_adjacent: set[tuple[str, ...]] = set()
         complete = True
@@ -821,7 +827,8 @@ def greedy_search(
         shapes = {}
 
         def consider(candidate: AssemblyGraph, edit: Edit, adjust: float) -> None:
-            nonlocal best_graph, best_score, best_delta, best_edit
+            nonlocal best_graph, best_score, best_rank, best_edit
+            walk_gain = branch_gain = None if continuity else 0
             local_gain = None
             is_cut = edit.edit_type == "debranch"
             local_ok = True
@@ -835,10 +842,20 @@ def greedy_search(
                     trial = score_graph(after)
                 local_gain = trial.total - parent_score.total
                 local_ok = local_gain > min_score_gain and local_gain + adjust > min_score_gain
-                if ranking == "balanced" and local_ok:
+                if continuity and edit.edit_type == "split":
+                    edit.payload["trial_local_gain"] = local_gain
+                if ranking in {"balanced", "continuity"} and local_ok:
                     if id(before) not in shapes:
                         shapes[id(before)] = structure(before)
-                    veto = structural_veto(shapes[id(before)], structure(after), edit.edit_type)
+                    prior, trial_shape = shapes[id(before)], structure(after)
+                    veto = structural_veto(prior, trial_shape, edit.edit_type)
+                    if continuity and not veto:
+                        if id(before) not in parent_walks:
+                            parent_walks[id(before)] = unresolved_walks(before, prior)
+                        walk_gain = parent_walks[id(before)] - unresolved_walks(after, trial_shape)
+                        branch_gain = prior.branch_excess - trial_shape.branch_excess
+                        if walk_gain < 0:
+                            veto = "more_unresolved_walks"
                 if (not local_ok or veto) and candidate_trace is None:
                     return
 
@@ -861,11 +878,22 @@ def greedy_search(
                     global_gain=raw, adjustment=adjust, local_ok=local_ok if local else None,
                     global_ok=global_ok, structural_veto=veto,
                 ))
+                if continuity:
+                    candidate_trace[-1].update(
+                        walk_gain=walk_gain, branch_gain=branch_gain,
+                        split_local_gain=edit.payload.get("split_local_gain"),
+                    )
             if not local_ok or not global_ok or veto:
                 return
             delta = (raw if local_gain is None else local_gain) + adjust
-            if delta > best_delta or (delta == best_delta and _prefer_split(edit, best_edit)):
-                best_delta = delta
+            rank = (walk_gain, branch_gain, delta)
+            if best_rank is None or rank > best_rank or (rank == best_rank and _prefer_split(edit, best_edit)):
+                best_rank = rank
+                # Keep the primitive unchanged for any further lookahead.
+                if continuity:
+                    edit = replace(edit, payload=dict(edit.payload))
+                    edit.payload.update(walk_gain=walk_gain, branch_gain=branch_gain)
+                    edit.reason += f" walk_gain={walk_gain} branch_gain={branch_gain}"
                 best_graph = candidate
                 best_edit = edit
                 best_score = scored
@@ -899,7 +927,19 @@ def greedy_search(
                     break
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
-                consider(candidate, edit, _edit_adjust(edit, posterior, decision))
+                adjust = _edit_adjust(edit, posterior, decision)
+                consider(candidate, edit, adjust)
+                # Preview regardless of the standalone split's score. Only a
+                # complete transaction may replace the current best state.
+                if continuity and edit.edit_type == "split" and not _deadline(max_runtime_s, started):
+                    deadline = None if max_runtime_s is None else started + max_runtime_s
+                    for final, pair in split_merges(candidate, edit, parent_degrees, deadline):
+                        if _deadline(max_runtime_s, started):
+                            break
+                        gain = edit.payload["trial_local_gain"]
+                        pair.payload["split_local_gain"] = gain
+                        pair.reason += f" split_local_gain={gain:.9g}"
+                        consider(final, pair, adjust)
                 if _deadline(max_runtime_s, started):
                     complete = False
                     break

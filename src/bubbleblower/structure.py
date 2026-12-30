@@ -43,12 +43,18 @@ class Structure:
     largest: int
 
 
-def structure(graph: AssemblyGraph) -> Structure:
-    """Classify entire components, never counting a free end twice on an isolate."""
+def end_degrees(graph: AssemblyGraph) -> Counter[End]:
+    """Count physical links incident on each unitig end."""
     degree = Counter()
     for a, b, _ in _edges(graph):
         degree[a] += 1
         degree[b] += 1
+    return degree
+
+
+def structure(graph: AssemblyGraph) -> Structure:
+    """Classify entire components, never counting a free end twice on an isolate."""
+    degree = end_degrees(graph)
     parts = weak_components(graph)
     lines = circles = branched = isolated = free = line_nodes = circle_nodes = 0
     for part in parts:
@@ -71,13 +77,13 @@ def structure(graph: AssemblyGraph) -> Structure:
 
 
 def structural_veto(before: Structure, after: Structure, operation: str) -> str | None:
-    """Reject fragmentation in the experimental balanced search only."""
+    """Reject fragmentation in the balanced and continuity search."""
     if operation == "merge":
         # Compacting an entire line can legitimately create a single long unitig.
         return None
     if after.isolated > before.isolated:
         return "new_isolate"
-    if operation == "split" and after.branch_excess >= before.branch_excess:
+    if operation in {"split", "split_merge"} and after.branch_excess >= before.branch_excess:
         return "no_branch_reduction"
     if after.branched and (after.components > before.components or after.free_ends > before.free_ends):
         return "unresolved_fragmentation"

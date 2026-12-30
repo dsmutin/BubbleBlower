@@ -38,7 +38,8 @@ def _resolve_cli(cdbg: str | None, out_dir: str | None, search: str, route_by: s
     elif search == "mcmc":
         found = mcmc_search(graph)
     else:
-        found = greedy_search(graph, ranking=search if search in {"component", "balanced"} else "global", route_by=route_by)
+        ranking = search if search in {"component", "balanced", "continuity"} else "global"
+        found = greedy_search(graph, ranking=ranking, route_by=route_by)
     if out_dir:
         write_result(found, out_dir)
     before = found.scores[0].total
@@ -117,11 +118,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", default=None, help="directory for resolved graph and TSV tables")
     parser.add_argument(
         "--search",
-        choices=("greedy", "component", "balanced", "beam", "mcmc", "none"),
+        choices=("greedy", "component", "balanced", "continuity", "beam", "mcmc", "none"),
         default="greedy",
         help="search applied when --cdbg or --out-dir is set (default: greedy; none is a deprecated alias for greedy)",
     )
-    parser.add_argument("--route-by", help="pair incident links by one observed namespace in balanced search")
+    parser.add_argument("--route-by", help="pair incident links by one observed namespace in balanced or continuity search")
     parser.add_argument("--bootstrap", type=int, default=None, help="run B bootstrap replicates and write bootstrap/ tables")
     parser.add_argument(
         "--bootstrap-axes",
@@ -137,8 +138,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     from bubbleblower.pipeline import run_demo
 
-    if args.route_by and (args.search != "balanced" or args.bootstrap is not None or not (args.out_dir or args.cdbg)):
-        parser.error("--route-by requires --search balanced with --cdbg or --out-dir and no bootstrap")
+    if args.route_by and (
+        args.search not in {"balanced", "continuity"} or args.bootstrap is not None or not (args.out_dir or args.cdbg)
+    ):
+        parser.error("--route-by requires --search balanced or continuity with --cdbg or --out-dir and no bootstrap")
     if args.bootstrap is not None:
         result = _bootstrap_cli(
             args.cdbg,

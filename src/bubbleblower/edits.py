@@ -1713,6 +1713,9 @@ def restore_debranch(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
 
 def revert(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     """Apply the inverse edit."""
+    if edit.edit_type == "split_merge":
+        split, merge = edit.payload["parts"]
+        return revert(revert(graph, merge), split)
     if edit.edit_type == "pop":
         return restore_pop(graph, edit)
     if edit.edit_type == "duplicate":
