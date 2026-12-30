@@ -89,9 +89,81 @@ In the error control, `merge` opens a family of candidates and the accepted edit
 
 </details>
 
+## Which edit goes first?
+
+In [search](src/bubbleblower/search.py), a step starts from the current graph. Detect the bubbles again after accepting a change. Scores from two different parent graphs do not rank local candidates by themselves. Compare each child with its own parent.
+
+| Candidate | How BubbleBlower chooses the target |
+| --- | --- |
+| Pop | Take the branch with the lowest arithmetic mean coverage over its internal unitigs. For a direct branch use link coverage. The first minimum in branch order wins. A nonpositive minimum prevents the proposal. |
+| Split | Try both shared ends separately. Group the first link of each branch at the source, or the last at the sink. Move a stored reverse twin with its link. Copy each remaining incident link to every child. |
+| Parallel merge | Compare single-unitig branches with equal strand, identical oriented sequence and equal overlap profiles. Require compatible incident links and matching member boundaries. Keep the first instance in the pair. |
+| Adjacent merge | Try a forward link with known overlap, a unique exit and a unique entrance. Validate the matching sequence and the reverse strand. Search also tries adjacent merges outside bubbles if every launch is `merge` or there are no bubbles. |
+
+### The simplest split
+
+Read `split_priority` in the reason column of `edit_history.tsv` from left to right. Smaller wins at the first difference.
+
+1. **Extra links.** Each unassigned incident link creates one extra link per additional child. Count stored links, including reverse records. A twin moved with a branch costs no extra copy.
+2. **Copies.** Count the branch groups.
+3. **Ambiguous branches.** Count groups whose endpoint link carries no colour of the parent exclusive to that group. A missing label gives no evidence for separation. This looks only at the endpoint. The launch rule uses whole paths.
+4. **Flow mismatch.** Divide the absolute difference between parent coverage and summed group coverage by the larger of the two. Two zeros give zero.
+
+The priority orders the ends before scoring and breaks exact ties between split proposals in greedy and beam search. A better adjusted score still wins. Equal keys retain enumeration order, usually source first within one bubble. A deadline can truncate enumeration.
+
+| Strategy | Selection in one round |
+| --- | --- |
+| Greedy | Require raw gain above `min_score_gain` (default 0.001), then maximise adjusted gain above that threshold. Default limits include 20 rounds, 500 unitigs per candidate and 90 seconds. |
+| Beam | Keep parents in the pool. Admit children that exceed the raw gain threshold and rank by child score plus adjustment. Keep up to the beam width. |
+| MCMC | Sample uniformly from the enumerated proposals with a seeded generator. Accept nonnegative raw gain, otherwise compare a uniform draw with `exp(max(adjusted_gain, -700))`. Return the best state visited. Simplicity does not change sampling probabilities. |
+
+Under the default launch rule the adjustment is `6 × (p_error − p_strain)` for a pop, `2 × p_strain` for a split and zero for either merge. A weak-link cut has its own cost. Exact ties between other candidates depend on enumeration order. The [graph-only debubblers](src/bubbleblower/debubblers.py) have a separate loop. They act on the first eligible bubble and can split both ends in one pass.
+
+## Colour contracts
+
+MetaMetro supplies the palette and the [namespace policies](https://github.com/dsmutin/metaMetro/blob/6eebd9a/src/metametro/contracts/colouring.py). A colour ID identifies a particular label in that palette. Equal text in two namespaces does not make the labels interchangeable. A branch collects the union of IDs on its internal unitigs and links. The strain gate checks that every set is nonempty and their **total** intersection is empty. With three paths, two may still share a colour.
+
+| Observation | Pop | Split into copies | Parallel merge | Adjacent merge |
+| --- | --- | --- | --- | --- |
+| Categorical labels such as `sample`, `accession`, `kraken2`, `kaiju`, `metax` and `decaying` | Remove deleted targets only | Copy the set | Union | Union |
+| Discrete bins such as `composition`, `coverage` and `entropy` | Same | Copy the bin IDs | Union | Union |
+| Confidence attached to a label with the union policy | Same | Copy the observed value | Maximum per ID | Maximum per ID at unitig level |
+| Numeric weight with `WEIGHTED_POLICY` | Same | Multiply by each group's coverage share | Sum per ID, capped at 1 | Average per ID weighted by input sequence lengths |
+
+**Resolving a layer.** [ColourTransfer](src/bubbleblower/colour_policy.py) looks up a graph-specific override, then calls MetaMetro's `namespace_policy`. An unfamiliar namespace defaults to categorical. A number in a label, a bin named `coverage` or a weight file alone does not opt a layer into proportional splitting. Callers can supply a MetaMetro policy for a particular input before search.
+
+```python
+from metametro.contracts.colouring import WEIGHTED_POLICY
+
+# Use the actual namespace of the numeric layer declared by the producer.
+graph.colour_policies[namespace] = WEIGHTED_POLICY
+```
+
+**What survives.** A pop removes the path, incident links and reverse twins. It leaves the surviving endpoints and their measurements intact. A split keeps the parent IDs on each copy. A named link takes its weights with it. For copied links and members, group coverages 30 and 90 turn a proportional weight of 0.8 into 0.2 and 0.6. A zero group gets zero when another has support. If all groups have zero coverage the fallback is equal shares. Missing measurements stay absent. Explicit masks or per-copy weights in `split_instance` remain available to a caller that knows the partition.
+
+**Where values live.** `graph.colour_weights` stores optional in-memory unitig observations. `color_weights.tsv` stores observations on individual CFA members and edges. Keep these channels separate. Adjacent compaction retains the constituent observations, including the link that becomes internal. Parallel merging matches member positions and collapsing links. Dividing a unitig at a member boundary is a separate operation from making copies. In-memory overrides and unitig weights must be supplied again after loading a CDBG.
+
+**How the score uses colours.** An automatic split records its copies in `bubbleblower_split_families` in CDBG metadata. For a copied label, a sibling's surviving link can support the same oriented end. Removing that last supporting link still costs score. Explicit partitions, proportional layers and unrelated repeated sequences do not share this support. The default objective counts unsupported labels by coverage. It does not interpret numeric weights as calibrated probabilities.
+
+## When order matters
+
+```mermaid
+flowchart LR
+    G["S → A or B → T"] -->|Split S| P["S1 → A → T and S2 → B → T"]
+    G -->|Split T| Q["S → A → T1 and S → B → T2"]
+    P --> L["0 bubbles, 0 forks"]
+    Q --> R["0 bubbles, 1 fork"]
+```
+
+In the [order tests](tests/test_edit_order.py), popping two disjoint branches in either order leaves the same paths, coverages and labels. Splitting opposite ends of one bubble instead gives the two different graphs above. On this fixture both improve the score and splitting the source improves it more.
+
+Even the same final sequence can carry different evidence. In the [three-unitig test](tests/test_search.py), each sequence has length 8 and the weights are 0.1, 0.5 and 0.9. With zero overlap, both merge orders give 0.50. With overlap 4, the first merged sequence has length 12. Merging left first gives 0.54 and right first gives 0.46. Each pair follows the length rule. The rule does not retain the sum of original lengths across overlapping joins.
+
+For complex MetaMetro graphs, replay alternate first moves with the same budget and seed. Compare oriented paths, sequence lineage, coverage, label sets, member and edge observations, unitig weights and score components. Record the first divergence. Matching bubble counts alone cannot establish equivalence. The small tests above demonstrate the mechanisms. Their frequency and effect on held-out graphs remain open.
+
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.22.1.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.23.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |
@@ -121,14 +193,14 @@ For assembler comparisons, pair each method with its baseline on the same reads,
 
 ## Implementation limits
 
-* **Identity and reversal.** Reordering link IDs can change a signature. Numeric weights can disappear on merge. In-memory edits carry inverse data. The exported TSV history alone cannot reconstruct every prior state.
+* **Identity and reversal.** Reordering link IDs can change a signature. Overlapping joins can produce different numeric weights in different orders. In-memory edits carry inverse data. The exported TSV history alone cannot reconstruct every prior state.
 * **Search and reporting.** The default 500-unitig candidate limit can leave a graph unchanged. MCMC's last reported score and some edit counts can describe the trajectory beyond the selected graph. The scoring of interspecies bubbles remains an open question.
 * **MetaMetro integration.** Some trial edits already call MetaMetro. Some split and duplication steps still allocate copies locally. The optional [GCN training path](src/bubbleblower/train_ml_launch.py) generates synthetic graphs and colour variants locally. Reusable training inputs, colour recipes and benchmark scoring belong upstream. The bundled checkpoint demonstrates synthetic training only.
 * **Evaluation.** The [comparison runner](docs/assembler-comparison.md) mixes distinct input cohorts and scoring procedures. The offline contig scorer can credit one ambiguous fragment to several references. A matched comparison with metaSPAdes, MEGAHIT k21 and metaFlye remains open.
 
 ## Development order
 
-1. Make graph identity, colour propagation, reversal and selected-state reporting reliable. Test invariance to ID renaming and withheld gold labels.
+1. Make graph identity, colour propagation, reversal and selected-state reporting reliable. Test invariance to ID renaming and withheld gold labels. Compare alternative first edits on overlapping bubbles and retain original length totals for order-independent numeric aggregation where the upstream contract permits it.
 2. Report search limits and evaluate rare strains, similar coverage and misleading coverage on pinned builds. Test the scoring rule independently of the size limit.
 3. Move remaining benchmark preparation and evaluation to MetaMetro. Compare post-search merging separately before making it part of the default search.
 4. Evaluate held-out communities and matched assembler baselines. Choose defaults only after measuring the cost of lost alternatives.

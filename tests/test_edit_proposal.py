@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from metametro.contracts.colouring import WEIGHTED_POLICY
 from metametro.edits import EditProposal, validate_edit_application, validate_edit_proposal
 from metametro.errors import ContractError
 
@@ -569,3 +570,41 @@ def test_split_instance_de_bruijn_non_forward_links_and_revert() -> None:
 
     reverted = revert(split_graph, edit)
     assert semantic_signature(reverted) == orig_sig
+
+
+@pytest.mark.mandatory
+@pytest.mark.parametrize("weighted,expected", [(True, (0.7, 1.0)), (False, (0.4, 0.8))])
+def test_parallel_weights_on_members_and_collapsing_links(weighted, expected):
+    graph = _duplicate_pair()
+    if weighted:
+        graph.colour_policies["sample"] = WEIGHTED_POLICY
+    left, right = (graph.unitig_id_for_member(m) for m in ("D1", "D2"))
+    graph.colour_weights = {left: {0: 0.3}, right: {0: 0.4}}
+    graph.cdbg.color_weights = [
+        dict(target_type=kind, target_id=uid, color_id="0", weight=value)
+        for kind, uid, value in [("node", "D1", "0.3"), ("node", "D2", "0.4"),
+                                 ("edge", "eSD1", "0.8"), ("edge", "eSD2", "0.4")]
+    ]
+    graph.validate()
+    for ids in ([left, right], [right, left]):
+        merged, edit = merge_instances(graph, ids)
+        assert merged.colour_weights == {ids[0]: {0: expected[0]}}
+        assert {r["target_type"]: float(r["weight"]) for r in merged.cdbg.color_weights} == {
+            "node": expected[0], "edge": expected[1]
+        }
+        rolled = revert(merged, edit)
+        assert rolled.colour_weights == graph.colour_weights
+        assert rolled.cdbg.color_weights == graph.cdbg.color_weights
+
+
+@pytest.mark.mandatory
+def test_split_apportions_copied_edges_but_moves_named_edges_intact():
+    graph = _splittable_repeat()
+    graph.colour_policies["sample"] = WEIGHTED_POLICY
+    graph.cdbg.color_weights = [
+        dict(target_type="edge", target_id=eid, color_id="0", weight="0.55")
+        for eid in ["eL1R", "eRO1"]
+    ]
+    edited, edit = split_instance(graph, graph.unitig_id_for_member("R"), [["eL1R"], ["eL2R"]])
+    assert sorted(float(r["weight"]) for r in edited.cdbg.color_weights) == [0.25, 0.3, 0.55]
+    assert revert(edited, edit).cdbg.color_weights == graph.cdbg.color_weights

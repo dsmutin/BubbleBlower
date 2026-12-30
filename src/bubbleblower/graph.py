@@ -11,6 +11,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
+from metametro.contracts.colouring import ColouringPolicy
 from metametro.converters.cdbg_to_cgt import cdbg_to_cgt
 from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
 from metametro.formats.cdbg.model import Cdbg, Unitig
@@ -39,6 +40,7 @@ class AssemblyGraph:
     colour_weights: dict[str, dict[int, float]] = field(default_factory=dict)
     coverage_source: str = "caller"
     _seq: int = 0
+    colour_policies: dict[str, ColouringPolicy] = field(default_factory=dict)
 
     def copy(self) -> AssemblyGraph:
         """Return a deep copy. The caller keeps the previous state."""
@@ -77,6 +79,7 @@ class AssemblyGraph:
 
     def alloc_link_id(self) -> str:
         used = {link.link_id for link in self.cdbg.links}
+        used.update(e for u in self.cdbg.unitigs for e in u.internal_edge_ids)
         while True:
             self._seq += 1
             link_id = f"be{self._seq:06d}"

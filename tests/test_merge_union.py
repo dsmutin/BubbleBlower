@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import pytest
+from metametro.contracts.colouring import WEIGHTED_POLICY
 
 from bubbleblower.detect import detect_bubbles
-from bubbleblower.edits import merge_adjacent, merge_instances, revert
+from bubbleblower.edits import duplicate_instance, merge_adjacent, merge_instances, revert
 from bubbleblower.fixtures import strain_bubble
 from bubbleblower.graph import records_to_tocumg, semantic_signature, sequence_hash
 from bubbleblower.search import (
@@ -65,7 +66,7 @@ def test_adjacent_colour_union_merge_and_rollback() -> None:
     weighted.colour_weights[left] = {0: 0.4}
     weighted.colour_weights[right] = {1: 0.7}
     merged_w, edit_w = merge_adjacent(weighted, "eAB", union_colours=True)
-    assert merged_w.colour_weights == {}
+    assert merged_w.colour_weights == {edit_w.target_ids[0]: {0: 0.4, 1: 0.7}}
     rolled = revert(merged_w, edit_w)
     assert rolled.colour_weights[left] == {0: 0.4}
     assert rolled.colour_weights[right] == {1: 0.7}
@@ -639,3 +640,31 @@ def test_adjacent_merge_preserves_sample_annotation_alongside_cfa_layer() -> Non
     assert list(sample_restored.target_ids) == [left]
     assert float(sample_restored.values[0]) == 2.25
     assert any(layer.namespace == "cfa" for layer in restored.cdbg.annotations)
+
+
+@pytest.mark.mandatory
+def test_adjacent_uses_observed_lengths_and_keeps_cfa_positions():
+    graph = _adjacent_pair()
+    left, right = (graph.unitig_id_for_member(m) for m in ("A", "B"))
+    graph.colour_policies["sample"] = WEIGHTED_POLICY
+    graph.unitig(right).sequence = "TTGG"
+    graph.lineage[right]["sequence_hash"] = sequence_hash("TTGG")
+    graph.unitig(right).color_ids = [0, 1]
+    row = next(r for r in graph.cdbg.mapping if r.unitig_id == right)
+    row.length, row.color_ids = 4, [0, 1]
+    graph.colour_weights = {left: {0: 0.3}, right: {0: 0.9}}
+    graph.cdbg.color_weights = [
+        dict(target_type="node", target_id="A", color_id="0", weight="0.3"),
+        dict(target_type="node", target_id="B", color_id="0", weight="0.9"),
+        dict(target_type="edge", target_id="eAB", color_id="0", weight="0.2"),
+    ]
+    graph.validate()
+    merged, edit = merge_adjacent(graph, "eAB", union_colours=True)
+    uid, = edit.target_ids
+    assert merged.colour_weights[uid][0] == pytest.approx(0.5)
+    assert merged.cdbg.color_weights == graph.cdbg.color_weights
+    copied, dup = duplicate_instance(merged, uid)
+    assert len(copied.cdbg.color_weights) == 6
+    assert sorted(float(r["weight"]) for r in copied.cdbg.color_weights) == [0.1, 0.1, 0.15, 0.15, 0.45, 0.45]
+    assert revert(copied, dup).cdbg.color_weights == graph.cdbg.color_weights
+    assert revert(merged, edit).colour_weights == graph.colour_weights

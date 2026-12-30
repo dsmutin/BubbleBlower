@@ -7,7 +7,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from metametro.contracts.colouring import WEIGHTED_POLICY
 
+from bubbleblower.edits import merge_adjacent
 from bubbleblower.fixtures import error_bubble
 from bubbleblower.graph import records_to_tocumg
 from bubbleblower.pipeline import load_assembly
@@ -166,3 +168,20 @@ def test_read_support_term_in_score_and_state_scores(tmp_path: Path) -> None:
     assert "read_support_score" in columns
     row = dict(zip(columns, first.split("\t")))
     assert float(row["read_support_score"]) == pytest.approx(result.scores[0].read_support)
+
+
+@pytest.mark.parametrize("overlap,expected", [(0, (0.5, 0.5)), (4, (0.54, 0.46))])
+def test_adjacent_order_changes_numeric_evidence_on_overlapping_sequences(overlap, expected):
+    graph = _unitig_chain(3)
+    for link in graph.cdbg.links:
+        link.overlap = overlap
+    graph.colour_policies["sample"] = WEIGHTED_POLICY
+    for i, weight in enumerate((0.1, 0.5, 0.9)):
+        graph.colour_weights[graph.unitig_id_for_member(f"N{i}")] = {0: weight}
+    for order, value in zip([("e1", "e2"), ("e2", "e1")], expected):
+        state = graph
+        for lid in order:
+            state, _ = merge_adjacent(state, lid)
+        joined, = state.cdbg.unitigs
+        assert joined.sequence == "ACGT" * (6 - overlap // 2)
+        assert state.colour_weights[joined.unitig_id][0] == pytest.approx(value)

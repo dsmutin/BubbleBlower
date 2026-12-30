@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from bubbleblower.colour_policy import ColourTransfer
 from bubbleblower.detect import detect_bubbles
 from bubbleblower.graph import AssemblyGraph
 
@@ -126,6 +127,21 @@ def colour_consistency(graph: AssemblyGraph) -> float:
     it does not strand a colour.
     """
     outgoing, incoming = _incident(graph)
+    # A copied label is evidence for one original sequence. Keep orientation
+    # and end separate, and never pool proportional values or unrelated repeats.
+    shared = {}
+    families = graph.cdbg.metadata.get("bubbleblower_split_families", [])
+    if families:
+        transfer = ColourTransfer(graph)
+        for family in families:
+            for strand in ("+", "-"):
+                for side, index in enumerate((outgoing, incoming)):
+                    labels = {
+                        cid for uid in family for link in index.get((uid, strand), ())
+                        for cid in link.color_ids if transfer.policy(cid).split == "copy"
+                    }
+                    for uid in family:
+                        shared[uid, strand, side] = labels
     penalty = 0.0
     for unitig in graph.cdbg.unitigs:
         node_colours = set(unitig.color_ids)
@@ -133,13 +149,15 @@ def colour_consistency(graph: AssemblyGraph) -> float:
             continue
         coverage = graph.node_coverage[unitig.unitig_id]
         for strand in ("+", "-"):
-            for links in (outgoing[(unitig.unitig_id, strand)], incoming[(unitig.unitig_id, strand)]):
+            for side, index in enumerate((outgoing, incoming)):
+                links = index[(unitig.unitig_id, strand)]
                 if not links:
                     continue
                 link_colours: set[int] = set()
                 for link in links:
                     link_colours.update(link.color_ids)
                 missing = node_colours - link_colours
+                missing.difference_update(shared.get((unitig.unitig_id, strand, side), ()))
                 if missing:
                     penalty += coverage * len(missing)
     return -penalty

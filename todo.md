@@ -14,8 +14,10 @@ Check a box only after mandatory tests pass. This is the implementation contract
 - [x] Animate each resolution state on a pinned Fruchterman–Reingold layout (VERSION 0.10.2)
 - [x] On each iteration, either merge two nodes that sit in one bubble or next to each other, unioning their colours, or split one node. Adjacent merges use `merge_adjacent(..., union_colours=True)`. Two bubble unitigs merge with `merge_instances` when their sequences match. (VERSION 0.17.8)
 - [x] Cut one unsupported low-coverage link with `cut_link` (`edit_type` `debranch`). Search proposes the cut even when no bubble is present. The cut penalty and the per-run limit are recorded with the result. (VERSION 0.17.14)
-- [ ] A split partitions that node's colour: a binary 0/1 mask, or a gradual weight in `[0, 1]`, chosen by the method and by whether the colour channel is a mask or a score
-- [x] A launch criterion chooses merge versus split. `choose_launch_action` returns `merge`, `split`, or `none` for one bubble. Search uses that decision: `merge` proposes a pop and a colour-union merge, `split` proposes only a split, and `none` proposes no edit. A split gets a colour mask when branch colours differ from the shared node. Bayesian posteriors `coverage` and `multimodal` feed that decision. They are not a trained model
+- [x] Apply MetaMetro namespace policies to automatic splits and merges. Preserve CFA observations, runtime weights and inverse data. Keep explicit masks and gradual assignments in `split_instance` (VERSION 0.23.0)
+- [x] Rank split ends by copied links, group count, ambiguous endpoint labels and flow mismatch. Record the priority and test alternative edit orders (VERSION 0.23.0)
+- [ ] Measure how often alternate first moves on complex MetaMetro graphs change topology, evidence or the selected result. Include overlapping adjacent merges.
+- [x] A launch criterion chooses merge versus split. `choose_launch_action` returns `merge`, `split`, or `none` for one bubble. Search uses that decision: `merge` proposes a pop and a colour-union merge, `split` proposes only a split, and `none` proposes no edit. Automatic splits follow the per-layer policy. Bayesian posteriors `coverage` and `multimodal` feed that decision. They are not a trained model
 - [x] An ML launch criterion on a CGT (NumPy GCN or PyG GCN from MetaMetro): a trained GCN with saved weights (`src/bubbleblower/data/launch_gcn_v1.json`) is called from `search` (`mode='gcn'` / `'gcn_numpy'` / `'gcn_pyg'`) as a frozen forward pass, without target-taxon leakage into `X_node`/`X_edge`/colour channels. `python -m bubbleblower.train_ml_launch` reproduces the checkpoint and the train/held-out metrics in `launch_gcn_v1_metrics.json` (#287, VERSION 0.18.0, 0.18.1)
 - [ ] Train debubblers on MetaMetro benches and check them on initial MEGAHIT graphs (k21 FASTG plus bubble_seq.fa) from half_strains, low75, low75half, high100, heldout_genera. Uses the ML launch criterion above
 - [ ] Cap debubbler edits at the first-pass decision count in the library. Today the cap lives only in `examples/half/score_*`; the library default is `max(8, 3 × bubbles)` (`debubblers.py`)
@@ -90,7 +92,7 @@ These are absent. Do not treat the lines above as done.
 
 - `merge_adjacent` still requires equal colours unless `union_colours=True`. `compact_same_colour` keeps the equal-colour rule.
 - Two bubble unitigs merge only when their sequences match. Different branch sequences are not concatenated.
-- `split_instance` can partition colour with a binary mask or a weight in `[0, 1]`. Search passes a binary mask when branch colours differ from the shared node, and otherwise copies the original colours onto every piece. It does not yet choose mask versus weight from the colour channel type.
+- CDBG export does not persist runtime policy overrides or per-unitig weights. Reapply overrides in `graph.colour_policies` on reload.
 - The launch action `merge` proposes a pop and a colour-union merge. `kmer_divergence` and `colour_topology` are fixed thresholds.
 - No comparison of those two edits with assembler bubble removal on AMBER F1, contig F1, misassemblies, mismatches, N50, and runtime, and no pinned reproducible run of that comparison.
 - `examples/reads/run.py` adopts the MetaMetro ToCUMG. That graph has no simple bubble.

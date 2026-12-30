@@ -10,12 +10,15 @@ from __future__ import annotations
 import math
 import random
 import time
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 from bubbleblower.classify import LaunchDecision, Posterior, choose_launch_action, classify_bubble
 from bubbleblower.detect import Bubble, detect_bubbles
-from bubbleblower.edits import Edit, cut_link, merge_adjacent, merge_instances, pop_branch, split_instance
+from bubbleblower.edits import (
+    Edit, cut_link, merge_adjacent, merge_instances, pop_branch, split_groups_with_twins, split_instance,
+)
 from bubbleblower.features import extract_features
 from bubbleblower.graph import AssemblyGraph, normalize_orientation
 from bubbleblower.ml_launch import GCN_MODES, LaunchGcnModel, classify_bubbles_gcn
@@ -83,25 +86,34 @@ def _groups_for(bubble: Bubble, end: str) -> list[list[str]] | None:
     return groups
 
 
-def _split_colour_masks(graph: AssemblyGraph, bubble: Bubble, instance_id: str) -> list[set[int]] | None:
-    """Derive per-branch binary colour masks for splitting ``instance_id`` when colours exist."""
-    inst_colors = set(graph.unitig(instance_id).color_ids)
-    if not inst_colors:
-        return None
-    masks: list[set[int]] = []
-    for branch in bubble.branches:
-        branch_colors: set[int] = set()
-        for uid in branch.path:
-            branch_colors.update(graph.unitig(uid).color_ids)
-        for lid in branch.links:
-            branch_colors.update(graph.link(lid).color_ids)
-        kept = branch_colors & inst_colors
-        if not kept:
-            return None
-        masks.append(kept)
-    if all(mask == inst_colors for mask in masks):
-        return None
-    return masks
+def split_priority(graph: AssemblyGraph, bubble: Bubble, end: str) -> tuple[int, int, int, float]:
+    """Prefer fewer replicated links, fewer copies, clear labels and balanced flow."""
+    if end not in {"source", "sink"}:
+        raise ValueError(f"unknown split end {end!r}")
+    uid = bubble.source if end == "source" else bubble.sink
+    links = [graph.link(branch.links[0 if end == "source" else -1]) for branch in bubble.branches]
+    groups = split_groups_with_twins(graph, [[link.link_id] for link in links])
+    named = {lid for group in groups for lid in group}
+    extra = sum(
+        1 for link in graph.cdbg.links
+        if uid in (link.source, link.target) and link.link_id not in named
+    )
+    parent = set(graph.unitig(uid).color_ids)
+    labels = [parent.intersection(link.color_ids) for link in links]
+    counts = Counter(cid for group in labels for cid in group)
+    ambiguous = sum(not any(counts[cid] == 1 for cid in group) for group in labels)
+    flow = sum(graph.link_coverage[link.link_id] for link in links)
+    coverage = graph.node_coverage[uid]
+    residual = abs(flow - coverage) / (max(flow, coverage) or 1.0)
+    return extra * (len(links) - 1), len(links), ambiguous, residual
+
+
+def _prefer_split(candidate: Edit, previous: Edit | None) -> bool:
+    return (
+        previous is not None
+        and previous.edit_type == candidate.edit_type == "split"
+        and candidate.payload["split_priority"] < previous.payload["split_priority"]
+    )
 
 
 def propose_edits(
@@ -117,7 +129,7 @@ def propose_edits(
 
     - ``decision.action == "none"``: propose no edits.
     - ``decision.action == "merge"``: propose ``pop`` and colour-union merges.
-    - ``decision.action == "split"``: propose only ``split`` (with branch colour masks).
+    - ``decision.action == "split"``: propose only ``split`` (with namespace policies).
     - ``decision is None``: propose ``pop``, ``split``, and colour-union merges.
     """
     if decision is not None and decision.action == "none":
@@ -136,19 +148,26 @@ def propose_edits(
             skip_pairs=skip_pairs,
         )
     if decision is None or decision.action == "split":
+        ends = []
         for end in ("source", "sink"):
+            try:
+                ends.append((split_priority(graph, bubble, end), end))
+            except ValueError:
+                continue
+        for priority, end in sorted(ends, key=lambda pair: pair[0]):
             if deadline is not None and time.monotonic() >= deadline:
                 break
             groups = _groups_for(bubble, end)
             if groups is None:
                 continue
             instance_id = bubble.source if end == "source" else bubble.sink
-            masks = _split_colour_masks(graph, bubble, instance_id)
             try:
-                edited, edit = split_instance(graph, instance_id, groups, colour_masks=masks)
+                edited, edit = split_instance(graph, instance_id, groups)
             except ValueError:
                 continue
             edit.bubble_id = bubble.bubble_id
+            edit.payload["split_priority"] = priority
+            edit.reason += f" end={end} split_priority={priority}"
             yield edited, edit
 
 
@@ -796,7 +815,7 @@ def greedy_search(
                 if raw <= min_score_gain:
                     continue
                 delta = raw + _edit_adjust(edit, posterior, decision)
-                if delta > best_delta:
+                if delta > best_delta or (delta == best_delta and _prefer_split(edit, best_edit)):
                     best_delta = delta
                     best_graph = candidate
                     best_edit = edit
@@ -1072,6 +1091,15 @@ def beam_search(
                             pool.append(row)
                             present.add(child_id)
         pool.sort(key=lambda item: item[0], reverse=True)
+        # Reorder only tied split slots, preserving parent and non-split positions.
+        slots: dict[float, list[int]] = {}
+        for idx, row in enumerate(pool):
+            if row[-1] is not None and row[-1].edit_type == "split":
+                slots.setdefault(row[0], []).append(idx)
+        for indices in slots.values():
+            ordered = sorted((pool[i] for i in indices), key=lambda r: r[-1].payload["split_priority"])
+            for i, row in zip(indices, ordered):
+                pool[i] = row
         chosen = pool[:beam_width]
         best_adj, best_id, best_parent, best_graph, best_edits, best_scores, _edit = chosen[0]
         improved = best_scores[-1].total > result.scores[-1].total + min_score_gain

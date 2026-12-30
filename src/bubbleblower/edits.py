@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from metametro.contracts.color_weights import drop_weights_outside_colours
 from metametro.edits import (
     EditProposal,
     GraphEdit,
@@ -18,9 +19,10 @@ from metametro.edits import (
     validate_edit_application,
     validate_edit_proposal,
 )
-from metametro.formats.cdbg.model import Cdbg, Link, NodeMap, Unitig
+from metametro.formats.cdbg.model import Cdbg, Link, Unitig
 
 from bubbleblower import __version__ as _BUBBLEBLOWER_VERSION
+from bubbleblower.colour_policy import ColourTransfer
 from bubbleblower.detect import Bubble
 from bubbleblower.graph import AssemblyGraph, normalize_orientation, sequence_hash
 
@@ -67,6 +69,8 @@ def _graph_edit(
 
 def _snapshot_provenance(cdbg: Cdbg) -> dict:
     return {
+        "split_families": copy.deepcopy(cdbg.metadata.get("bubbleblower_split_families")),
+        "color_weights": copy.deepcopy(cdbg.color_weights),
         "graph_id": cdbg.metadata.get("graph_id"),
         "compaction": cdbg.metadata.get("compaction"),
         "edit_provenance": copy.deepcopy(cdbg.metadata.get("edit_provenance")),
@@ -86,6 +90,12 @@ def _retarget_layer_graph_id(layer, graph_id: str):
 def _restore_provenance(cdbg: Cdbg, provenance: dict | None) -> None:
     if provenance is None:
         return
+    if provenance.get("split_families") is None:
+        cdbg.metadata.pop("bubbleblower_split_families", None)
+    else:
+        cdbg.metadata["bubbleblower_split_families"] = copy.deepcopy(provenance["split_families"])
+    if "color_weights" in provenance:
+        cdbg.color_weights = copy.deepcopy(provenance["color_weights"])
     graph_id = provenance.get("graph_id")
     if graph_id is None:
         cdbg.metadata.pop("graph_id", None)
@@ -200,36 +210,51 @@ def _remember(graph: AssemblyGraph, edit_type: str) -> str:
     return f"{edit_type}-{graph._seq:06d}"
 
 
-def _add_unitig(
-    graph: AssemblyGraph,
-    *,
-    sequence: str,
-    color_ids: list[int],
-    coverage: float,
-    parent: str | None,
-    unitig_id: str | None = None,
-    cfa_id: str | None = None,
-) -> str:
-    unitig_id = unitig_id or graph.alloc_unitig_id()
-    cfa_id = cfa_id or graph.alloc_cfa_id()
-    graph.cdbg.unitigs.append(
-        Unitig(unitig_id=unitig_id, sequence=sequence, members=[cfa_id], color_ids=list(color_ids))
-    )
-    graph.cdbg.mapping.append(
-        NodeMap(
-            cfa_node_id=cfa_id,
-            unitig_id=unitig_id,
-            ordinal=0,
-            length=len(sequence),
-            color_ids=list(color_ids),
-        )
-    )
-    graph.node_coverage[unitig_id] = coverage
-    graph.lineage[unitig_id] = {
-        "sequence_hash": sequence_hash(sequence),
-        "parent_instance": parent,
+def _copy_instance(graph: AssemblyGraph, parent: Unitig, colors: list[int], coverage: float) -> str:
+    """Copy the complete member map so every CFA observation has a destination."""
+    uid = graph.alloc_unitig_id()
+    allowed = set(colors)
+    rows = {r.cfa_node_id: r for r in graph.cdbg.mapping if r.unitig_id == parent.unitig_id}
+    members = []
+    for member in parent.members:
+        row = rows[member]
+        fresh = graph.alloc_cfa_id()
+        members.append(fresh)
+        graph.cdbg.mapping.append(replace(
+            row, unitig_id=uid, cfa_node_id=fresh, color_ids=sorted(allowed.intersection(row.color_ids))
+        ))
+    graph.cdbg.unitigs.append(replace(
+        parent, unitig_id=uid, members=members, color_ids=list(colors),
+        internal_edge_ids=[graph.alloc_link_id() for _ in parent.internal_edge_ids],
+        internal_edge_colors=[sorted(allowed.intersection(c)) for c in parent.internal_edge_colors],
+        internal_overlaps=list(parent.internal_overlaps),
+    ))
+    graph.node_coverage[uid] = coverage
+    graph.lineage[uid] = {
+        "sequence_hash": sequence_hash(parent.sequence),
+        "parent_instance": parent.unitig_id,
     }
-    return unitig_id
+    return uid
+
+
+def _update_families(graph: AssemblyGraph, removed: set[str], children: tuple[str, ...] = ()) -> None:
+    """Track shared evidence only for live, automatically split copies."""
+    key = "bubbleblower_split_families"
+    families = []
+    remaining = list(children)
+    for family in graph.cdbg.metadata.get(key, []):
+        live = [uid for uid in family if uid not in removed]
+        if len(live) < len(family):
+            live.extend(remaining)
+            remaining = []
+        if len(live) > 1:
+            families.append(live)
+    if remaining:
+        families.append(remaining)
+    if families:
+        graph.cdbg.metadata[key] = families
+    else:
+        graph.cdbg.metadata.pop(key, None)
 
 
 def _snapshot_annotations(graph: AssemblyGraph) -> list:
@@ -394,6 +419,7 @@ def pop_branch(graph: AssemblyGraph, bubble: Bubble, branch_index: int) -> tuple
         updated.colour_weights.pop(unitig_id, None)
     for link_id in all_links:
         updated.link_coverage.pop(link_id, None)
+    _update_families(updated, removed_ids)
     _retarget_annotations(updated, removed_ids, None)
     edit = Edit(
         edit_id=edit_id,
@@ -442,13 +468,8 @@ def duplicate_instance(graph: AssemblyGraph, instance_id: str) -> tuple[Assembly
     left = coverage / 2.0
     right = coverage - left
     updated.node_coverage[instance_id] = left
-    new_id = _add_unitig(
-        updated,
-        sequence=unitig.sequence,
-        color_ids=list(unitig.color_ids),
-        coverage=right,
-        parent=instance_id,
-    )
+    new_id = _copy_instance(updated, unitig, unitig.color_ids, right)
+    ColourTransfer(updated).split(unitig, [instance_id, new_id], [left or 1, right or 1], {})
     edit = Edit(
         edit_id=_remember(updated, "duplicate"),
         edit_type="duplicate",
@@ -457,6 +478,7 @@ def duplicate_instance(graph: AssemblyGraph, instance_id: str) -> tuple[Assembly
         reason=f"duplicate {instance_id}",
         payload={
             "original": instance_id,
+            "original_weights": copy.deepcopy(graph.colour_weights.get(instance_id)),
             "created": new_id,
             "coverage": coverage,
             "mapping": [
@@ -487,7 +509,7 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
 
     Parallel links that land on the same endpoints after the merge are collapsed.
     """
-    if len(instance_ids) < 2:
+    if len(set(instance_ids)) < 2:
         raise ValueError("merge needs two instances")
     updated = graph.copy()
     ids = list(dict.fromkeys(instance_ids))
@@ -538,6 +560,24 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
         coverage += updated.node_coverage[unitig_id]
     remap = {unitig_id: target for unitig_id in others}
     other_set = set(others)
+    transfer = ColourTransfer(updated)
+    merged_weights = transfer.merged_unitigs(ids)
+    destinations = {}
+    anchor = updated.unitig(target)
+    by_member = {r.cfa_node_id: r for r in updated.cdbg.mapping}
+    for uid in others:
+        source = updated.unitig(uid)
+        for u in (source, anchor):
+            if len(u.internal_edge_colors) != len(u.internal_edge_ids):
+                raise ValueError("merge needs colours for each internal edge")
+        if ([by_member[m].length for m in source.members] != [by_member[m].length for m in anchor.members]
+                or source.internal_overlaps != anchor.internal_overlaps
+                or len(source.internal_edge_ids) != len(anchor.internal_edge_ids)):
+            raise ValueError("merge requires matching member boundaries")
+        for old, new in zip(source.members, anchor.members):
+            destinations["node", old] = ("node", new)
+        for old, new in zip(source.internal_edge_ids, anchor.internal_edge_ids):
+            destinations["edge", old] = ("edge", new)
     edit_id = _remember(updated, "merge")
     reason = f"merge {','.join(ids)}"
     removed_links = [
@@ -549,7 +589,9 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
             continue
         if link.source == target or link.target == target:
             key = (link.source, link.target, normalize_orientation(link.orientation))
-            existing_target_links.setdefault(key, link)
+            if key in existing_target_links:
+                raise ValueError("ambiguous parallel link destination")
+            existing_target_links[key] = link
     proposal_edits: list[GraphEdit] = [
         _graph_edit(f"{edit_id}-re-{idx}", "remove_edge", link.link_id, reason=reason)
         for idx, link in enumerate(removed_links)
@@ -622,14 +664,17 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
     for link_id, extra_cov in target_cov_bump.items():
         updated.link_coverage[link_id] += extra_cov
         link_by_id[link_id].color_ids = sorted(target_color_bump[link_id])
-    for info in planned_adds.values():
+    link_targets = {key: link.link_id for key, link in existing_target_links.items()}
+    for key, info in planned_adds.items():
         added_id = _added_link_id(proposal, info["edit"])
         added_link = link_by_id[added_id]
         added_link.color_ids = sorted(info["colors"])
         added_link.overlap = info["overlap"]
         updated.link_coverage[added_id] = info["coverage"]
-    for info in extra_non_forward_adds.values():
+        link_targets[key] = added_id
+    for key, info in extra_non_forward_adds.items():
         added_id = updated.alloc_link_id()
+        link_targets[key] = added_id
         updated.cdbg.links.append(
             Link(
                 link_id=added_id,
@@ -641,13 +686,26 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
             )
         )
         updated.link_coverage[added_id] = info["coverage"]
+    snapshot["created_links"] = list(set(link_targets.values()) - set(snapshot["link_coverage"]))
     for link in removed_links:
         updated.link_coverage.pop(link.link_id, None)
+        key = (remap.get(link.source, link.source), remap.get(link.target, link.target),
+               normalize_orientation(link.orientation))
+        destinations["edge", link.link_id] = ("edge", link_targets[key])
     target_unitig = updated.unitig(target)
     target_unitig.color_ids = sorted(colours)
-    for row in updated.cdbg.mapping:
-        if row.unitig_id == target:
-            row.color_ids = sorted(colours)
+    rows = {row.cfa_node_id: row for row in updated.cdbg.mapping if row.unitig_id == target}
+    for uid in others:
+        source = graph.unitig(uid)
+        for old, new in zip(source.members, target_unitig.members):
+            rows[new].color_ids = sorted(set(rows[new].color_ids).union(by_member[old].color_ids))
+        for i, labels in enumerate(source.internal_edge_colors):
+            current = target_unitig.internal_edge_colors[i]
+            target_unitig.internal_edge_colors[i] = sorted(set(current).union(labels))
+    if merged_weights:
+        updated.colour_weights[target] = merged_weights
+    updated.cdbg.color_weights = copy.deepcopy(snapshot["provenance"]["color_weights"])
+    transfer.parallel_rows(destinations)
     updated.node_coverage[target] = coverage
     snapshot["collapsed_links"] = []
     snapshot["collapsed_coverage"] = {}
@@ -663,6 +721,7 @@ def merge_instances(graph: AssemblyGraph, instance_ids: list[str], target_id: st
         updated.lineage.pop(unitig_id, None)
         updated.colour_weights.pop(unitig_id, None)
     updated.lineage[target]["parent_instances"] = list(dict.fromkeys(inherited))
+    _update_families(updated, id_set)
     _retarget_annotations(updated, other_set, target, prefer=target)
     edit = Edit(
         edit_id=edit_id,
@@ -947,6 +1006,7 @@ def _apply_adjacent_merge(
     snapshot: dict,
 ) -> Edit:
     """Mutate ``updated`` into the adjacent merge via MetaMetro ``EditProposal``."""
+    merged_weights = ColourTransfer(updated).merged_unitigs([link.source, link.target], adjacent=True)
     edit_id = _remember(updated, "merge")
     reason = (
         f"merge adjacent union {link.source} {link.target}"
@@ -993,6 +1053,7 @@ def _apply_adjacent_merge(
         staged_cdbg = copy.copy(updated.cdbg)
         hidden = {item.link_id for item in extra_non_forward} | empty_twins
         staged_cdbg.links = [item for item in updated.cdbg.links if item.link_id not in hidden]
+        drop_weights_outside_colours(staged_cdbg, kind="cdbg")
         edited_cdbg = _apply_proposal(staged_cdbg, proposal)
     else:
         edited_cdbg = _apply_proposal(updated.cdbg, proposal)
@@ -1016,6 +1077,9 @@ def _apply_adjacent_merge(
     updated.cdbg.mapping = edited_cdbg.mapping
     updated.cdbg.annotations = edited_cdbg.annotations
     updated.cdbg.metadata = edited_cdbg.metadata
+    drop_weights_outside_colours(updated.cdbg, kind="cdbg")
+    if merged_weights:
+        updated.colour_weights[new_id] = merged_weights
     drop_ids = {link_id, *twin_ids}
     for drop_id in drop_ids:
         updated.link_coverage.pop(drop_id, None)
@@ -1036,6 +1100,7 @@ def _apply_adjacent_merge(
         "parent_instances": list(dict.fromkeys(inherited)),
         "sequence_hash": sequence_hash(joined),
     }
+    _update_families(updated, touched)
     _retarget_annotations(updated, touched, new_id, prefer=link.source)
     edit = Edit(
         edit_id=edit_id,
@@ -1159,6 +1224,19 @@ def _resolve_split_colours(
     return [list(original_colors) for _ in range(n_groups)], [None] * n_groups
 
 
+def split_groups_with_twins(graph: AssemblyGraph, groups: list[list[str]]) -> list[list[str]]:
+    """Move a stored reverse-complement link with its forward representative."""
+    expanded = []
+    assigned = set()
+    for group in groups:
+        members = list(_with_twins(graph, tuple(group)))
+        if assigned.intersection(members):
+            raise ValueError("reverse twins must stay in the same split group")
+        assigned.update(members)
+        expanded.append(members)
+    return expanded
+
+
 def split_instance(
     graph: AssemblyGraph,
     instance_id: str,
@@ -1169,7 +1247,7 @@ def split_instance(
 ) -> tuple[AssemblyGraph, Edit]:
     """Replace one instance with one instance per link group.
 
-    Each group lists link ids that move to that instance. Incident links
+    Each group lists representative links. Their reverse twins move with them. Incident links
     left out of every group are copied onto each new instance, with coverage
     split in proportion to the grouped link coverage. Optional ``colour_masks``
     (binary 0/1 masks) or ``colour_weights`` (per-colour weights in ``[0, 1]``)
@@ -1190,10 +1268,14 @@ def split_instance(
     unknown = [link_id for link_id in named if link_id not in incident]
     if unknown:
         raise ValueError(f"links are not incident to {instance_id}: {unknown}")
-    leftover = [link_id for link_id in incident if link_id not in set(named)]
-    weights = []
-    for group in groups:
-        weights.append(sum(updated.link_coverage[link_id] for link_id in group) or 1.0)
+    if any(not group for group in groups):
+        raise ValueError("split groups must be non-empty")
+    weights = [sum(updated.link_coverage[lid] for lid in group) for group in groups]
+    if not any(weights):
+        weights = [1.0] * len(groups)
+    groups = split_groups_with_twins(updated, groups)
+    moved = {lid for group in groups for lid in group}
+    leftover = [lid for lid in incident if lid not in moved]
     weight_total = sum(weights)
     snapshot = {
         "unitig": copy.deepcopy(unitig),
@@ -1214,17 +1296,10 @@ def split_instance(
         colour_masks=colour_masks,
         colour_weights=colour_weights,
     )
-    inherited_weights = copy.deepcopy(updated.colour_weights.get(instance_id))
     parent_coverage = updated.node_coverage[instance_id]
     new_ids: list[str] = []
     for weight, part_colors, part_weights in zip(weights, group_colors, group_weights):
-        new_id = _add_unitig(
-            updated,
-            sequence=unitig.sequence,
-            color_ids=part_colors,
-            coverage=parent_coverage * weight / weight_total,
-            parent=instance_id,
-        )
+        new_id = _copy_instance(updated, unitig, part_colors, parent_coverage * weight / weight_total)
         inherited = [instance_id, *updated.lineage.get(instance_id, {}).get("parent_instances", [])]
         parent_id = updated.lineage.get(instance_id, {}).get("parent_instance")
         if parent_id:
@@ -1232,8 +1307,6 @@ def split_instance(
         updated.lineage[new_id]["parent_instances"] = list(dict.fromkeys(inherited))
         if part_weights is not None:
             updated.colour_weights[new_id] = dict(part_weights)
-        elif inherited_weights is not None and colour_masks is None:
-            updated.colour_weights[new_id] = dict(inherited_weights)
         new_ids.append(new_id)
     snapshot["created"] = list(new_ids)
     edit_id = _remember(updated, "split")
@@ -1279,6 +1352,7 @@ def split_instance(
             planned_adds.append(
                 {
                     "edit": ge,
+                    "origin": orig_link.link_id,
                     "preserve_id": preserve_id,
                     "overlap": orig_link.overlap,
                     "colors": list(orig_link.color_ids),
@@ -1288,6 +1362,7 @@ def split_instance(
         else:
             extra_non_forward_adds.append(
                 {
+                    "origin": orig_link.link_id,
                     "preserve_id": preserve_id,
                     "source": new_source,
                     "target": new_target,
@@ -1330,6 +1405,7 @@ def split_instance(
     link_by_id = {link.link_id: link for link in updated.cdbg.links}
     for link_id in incident:
         updated.link_coverage.pop(link_id, None)
+    copied_links = {lid: [] for lid in incident}
     preserved_link_ids: set[str] = set()
     for info in planned_adds:
         added_id = _added_link_id(proposal, info["edit"])
@@ -1343,6 +1419,7 @@ def split_instance(
         added_link.color_ids = list(info["colors"])
         added_link.overlap = info["overlap"]
         updated.link_coverage[final_id] = info["coverage"]
+        copied_links[info["origin"]].append(final_id)
     for info in extra_non_forward_adds:
         added_id = info["preserve_id"] or updated.alloc_link_id()
         if info["preserve_id"]:
@@ -1358,8 +1435,15 @@ def split_instance(
             )
         )
         updated.link_coverage[added_id] = info["coverage"]
+        copied_links[info["origin"]].append(added_id)
+    updated.cdbg.color_weights = copy.deepcopy(snapshot["provenance"]["color_weights"])
+    ColourTransfer(updated).split(unitig, new_ids, weights, copied_links, explicit=colour_weights is not None)
+    if colour_masks is not None or colour_weights is not None:
+        drop_weights_outside_colours(updated.cdbg, kind="cdbg")
     if preserved_link_ids and snapshot["annotations"]:
         _restore_preserved_edge_cfa_annotations(updated.cdbg, snapshot["annotations"], preserved_link_ids)
+    automatic = colour_masks is None and colour_weights is None
+    _update_families(updated, {instance_id}, tuple(new_ids) if automatic else ())
     updated.node_coverage.pop(instance_id, None)
     updated.lineage.pop(instance_id, None)
     updated.colour_weights.pop(instance_id, None)
@@ -1428,6 +1512,7 @@ def split_unitig_boundary(
     updated.node_coverage.pop(unitig_id, None)
     updated.lineage.pop(unitig_id, None)
     updated.colour_weights.pop(unitig_id, None)
+    _update_families(updated, {unitig_id})
     for new_id in created:
         child = updated.unitig(new_id)
         updated.node_coverage[new_id] = parent_cov
@@ -1612,6 +1697,8 @@ def revert(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
         if "annotations" in edit.payload:
             merged.cdbg.annotations = copy.deepcopy(edit.payload["annotations"])
         _restore_provenance(merged.cdbg, edit.payload.get("provenance"))
+        if edit.payload.get("original_weights") is not None:
+            merged.colour_weights[original] = copy.deepcopy(edit.payload["original_weights"])
         merged.validate()
         return merged
     if edit.edit_type == "split":
@@ -1630,6 +1717,7 @@ def _restore_merge(graph: AssemblyGraph, edit: Edit) -> AssemblyGraph:
     _drop_unitig(updated, target)
     owned = {link.link_id for link in payload["links"]}
     owned.update(link.link_id for link in payload.get("collapsed_links", []))
+    owned.update(payload.get("created_links", []))
     if target not in edit.source_ids:
         owned.update(
             link.link_id
