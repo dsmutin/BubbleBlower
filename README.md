@@ -11,7 +11,7 @@ The graph is an input. BubbleBlower adopts a ToCUMG from `cfa_to_cdbg` or `load_
 
 Strain variation and sequencing error both appear as bubbles: two or more paths between the same source and sink. Greedy and beam search keep an edit only when the colour-aware score rises. MCMC may accept a downhill move and returns the best state it visited.
 
-Concepts and contracts: [wiki](https://github.com/dsmutin/BubbleBlower/wiki). Version: [`VERSION`](VERSION).
+[Design and contracts](MANIFEST.md) · [Wiki](https://github.com/dsmutin/BubbleBlower/wiki) · [Version](VERSION)
 
 ## How it works
 
