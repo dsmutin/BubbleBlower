@@ -24,6 +24,7 @@ Check a box only after mandatory tests pass. This is the implementation contract
 - [x] Compare bounded two-sided route assignments with exhaustive search and check candidate paths across two assembly stages. Probe two edits at a named junction and evaluate a one-step ranking policy offline (VERSION 0.27.0)
 - [x] Route selected links to subsets of split copies and compare beam and UCT with multi-k witnesses and reversible component replay (VERSION 0.28.0)
 - [x] Compare multi-edit UCT with matched beam and monotone controls at high-degree junctions. Preserve ordered ancestry for crossing checks after adjacent merges (VERSION 0.29.0)
+- [x] Account for original length in completed components, deletion, excess copies and optional multi-k losses. Test a separate completion rule on four- and six-step trajectories (VERSION 0.30.0)
 - [ ] Evaluate selective link sharing and abstention on junctions with independent positive and negative evidence.
 - [ ] Evaluate paired routing and competing merge proposals with independent junction truth. Separate copied labels from independent support.
 - [ ] Bin contigs and isolated sequences by selected observed layers with pre-split ancestry, an unassigned state and held-out evaluation.

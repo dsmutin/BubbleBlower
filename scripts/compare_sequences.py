@@ -16,10 +16,11 @@ from bubbleblower.score import score_graph
 from bubbleblower.search import beam_search
 from bubbleblower.sequence_search import sequence_search, through_pairs
 from bubbleblower.structure import structure
+from bubbleblower.trajectory_reward import lengths
 from scripts.replay_multik import _component, _components
 
 
-def measure(g, root, method, guides, links, depth, budget, seed, limit):
+def measure(g, root, method, guides, links, depth, budget, seed, limit, *, hints=(), audit=False):
     t = perf_counter()
     if method == "current":
         result = beam_search(g, max_iterations=depth, beam_width=4, max_instances=limit,
@@ -29,9 +30,12 @@ def measure(g, root, method, guides, links, depth, budget, seed, limit):
                                max_instances=limit, max_trials=budget)
     else:
         result = sequence_search(
-            g, root, policy="beam" if method == "beam" else "mcts",
+            g, root, policy="beam" if method in {"beam", "lengthbeam"} else "mcts",
             monotone=method == "monotone", support=guides, depth=depth, budget=budget,
-            seed=seed, max_instances=limit, allow_uncoloured=True)
+            seed=seed, max_instances=limit, allow_uncoloured=True, audit_lengths=audit,
+            objective="length" if method in {"length", "lengthbeam", "soft", "finish", "finishsoft"}
+            else "legacy", allow_completed_components=method in {"finish", "finishsoft"},
+            hints=hints)
     elapsed = perf_counter() - t
     graph = result.graph
     graph.validate()
@@ -50,6 +54,11 @@ def measure(g, root, method, guides, links, depth, budget, seed, limit):
                   isolated=new.isolated-old.isolated, free=new.free_ends-old.free_ends,
                   complete=(new.lines+new.circles)-(old.lines+old.circles),
                   lost=len(guides-pairs), possible=len(pairs))
+    if audit:
+        original = lengths(g, g)
+        final = lengths(g, graph, edits)
+        output.update(total=original.total, resolved=final.resolved-original.resolved,
+                      deleted=final.deleted, extra=final.extra)
     if hasattr(result, "attempts"):
         trace = result.trace
         chosen = []
@@ -99,7 +108,10 @@ def compare(initial, profile, args):
             seed = int(method[5:]) if method.startswith("mcts_") else args.seed
             budget = 256 if method == "beam_long" else args.budget
             output, kept = measure(g, root, policy, guides, links, args.depth, budget,
-                                   seed, 500 + args.depth * 4)
+                                   seed, 500 + args.depth * 4,
+                                   hints=pairs("k39") if policy in {"soft", "finishsoft"} else (),
+                                   audit=args.audit_lengths)
+            output["early_lost"] = len(pairs("k39") - kept)
             output.update(seed=seed, budget=budget)
             if semantic_signature(g) != signature:
                 raise RuntimeError("parent changed")
@@ -107,6 +119,7 @@ def compare(initial, profile, args):
             results[method] = output
         yield dict(uid=focus, root=root, degree=degree, size=len(ids), units=len(g.cdbg.unitigs),
                    component=min(ids), target=len(pairs("k141")), guides=len(guides),
+                   early=len(pairs("k39")), observed=len(pairs("k39") | guides),
                    seed=args.seed, depth=args.depth, budget=args.budget,
                    sha256=profile["sha256"], methods=results)
 
@@ -119,9 +132,11 @@ def main():
     parser.add_argument("--budget", type=int, default=48)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--min-degree", type=int, default=5)
+    parser.add_argument("--audit-lengths", action="store_true")
     parser.add_argument("--methods", nargs="+",
                         choices=["current", "junction", "beam", "mcts", "monotone",
-                                 "beam_long", "mcts_17", "mcts_89"],
+                                 "beam_long", "mcts_17", "mcts_89", "length", "lengthbeam", "soft",
+                                 "finish", "finishsoft"],
                         default=["current", "junction", "beam", "mcts", "monotone"])
     args = parser.parse_args()
     for record in compare(args.initial, json.loads(args.profile.read_text()), args):

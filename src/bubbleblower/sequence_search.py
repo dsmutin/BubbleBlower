@@ -18,21 +18,12 @@ from bubbleblower.route_mcts import RouteTree
 from bubbleblower.score import score_graph
 from bubbleblower.search import _branch_coverage, _groups_for
 from bubbleblower.structure import _edges, end_degrees, structural_veto, structure
+from bubbleblower.trajectory_reward import lengths, origin_paths, safe_completion, utility
 
 
 def through_pairs(original, graph, focus, edits):
     """Trace original neighbours through split copies and ordered ++ joins."""
-    paths = {u.unitig_id: (u.unitig_id,) for u in original.cdbg.unitigs}
-    for edit in edits:
-        removed = [paths.pop(x) for x in edit.source_ids]
-        if edit.edit_type == "split":
-            paths.update(dict.fromkeys(edit.target_ids, removed[0]))
-        elif edit.edit_type == "merge":
-            if not edit.reason.startswith("merge adjacent"):
-                raise ValueError("only adjacent joins have ordered ancestry")
-            paths[edit.target_ids[0]] = removed[0] + removed[1]
-        elif edit.edit_type != "pop":
-            raise ValueError("unknown trajectory edit")
+    paths = origin_paths(original, edits)
     adjacent = defaultdict(set)
     for (a, i), (b, j), _ in _edges(graph):
         adjacent[a, i].add(paths[b][-j])
@@ -127,7 +118,8 @@ def _apply(g, move, allow_uncoloured):
 def sequence_search(
     graph: AssemblyGraph, uid: str, *, policy="mcts", support=(), depth=4, width=4,
     budget=64, seed=42, max_instances=500, max_extra=2, min_gain=0.001,
-    allow_uncoloured=False, monotone=False,
+    allow_uncoloured=False, monotone=False, objective="legacy", hints=(),
+    audit_lengths=False, allow_completed_components=False,
 ) -> SequenceResult:
     """Compare UCT and beam over the same legal edits. Support uses neighbour unitig IDs.
 
@@ -135,7 +127,18 @@ def sequence_search(
     frontier. The attempt budget includes invalid proposals and rollout moves.
     An improving complete prefix can stop at any depth. Only endpoint checks
     compare against the original component and supplied graph.
+
+    The length objective uses original unitig lengths. Required support
+    remains a hard gate, while optional hints only affect the utility.
+    Both use original opposite neighbour IDs. audit_lengths records the
+    same diagnostics on the legacy search without affecting its choices.
+    allow_completed_components permits a new complete line or circle
+    alongside residual branching under the length objective's checks.
     """
+    if objective not in ("legacy", "length"):
+        raise ValueError("unknown objective")
+    if allow_completed_components and objective != "length":
+        raise ValueError("completed component exception requires the length objective")
     if policy not in ("mcts", "beam"):
         raise ValueError("unknown policy")
     if any(type(n) is not int or n < 1 for n in (depth, width, budget, max_instances)):
@@ -150,12 +153,17 @@ def sequence_search(
         raise ValueError("coverage must be finite and nonnegative")
     graph.unitig(uid)
     guides = {frozenset(pair) for pair in support}
-    if not _arms(graph, uid) or not guides <= through_pairs(graph, graph, uid, ()):
+    optional = {frozenset(pair) for pair in hints}
+    if optional and objective != "length":
+        raise ValueError("soft hints require the length objective")
+    observed = guides | optional
+    if not _arms(graph, uid) or not observed <= through_pairs(graph, graph, uid, ()):
         raise ValueError("expected a two-sided junction and opposite neighbour pairs")
     root = _State(graph, {uid})
     result = SequenceResult(graph.copy())
     scope = ComponentScores(graph)
     base = score_graph(graph).total
+    initial_lengths = None
     rng = random.Random(seed)
     best = None
 
@@ -165,7 +173,7 @@ def sequence_search(
                             _moves(node, guides, width, max_extra, max_instances))
 
     def expand(node, randomise=False):
-        nonlocal best
+        nonlocal best, initial_lengths
         move = node.pending.pop(rng.randrange(len(node.pending)) if randomise else 0)
         result.attempts += 1
         try:
@@ -178,16 +186,35 @@ def sequence_search(
         local = score_graph(after).total - prior.total
         gain = score_graph(g).total - base if len(scope.members) != len(before.cdbg.unitigs) else local
         old, new = structure(before), structure(after)
-        walks = unresolved_walks(before, old) - unresolved_walks(after, new)
+        initial_walks = unresolved_walks(before, old)
+        walks = initial_walks - unresolved_walks(after, new)
         branches = old.branch_excess - new.branch_excess
-        lost = len(guides - through_pairs(graph, g, uid, edits))
+        kept = through_pairs(graph, g, uid, edits)
+        lost = len(guides - kept)
+        details = {}
+        if objective == "length" or audit_lengths:
+            if initial_lengths is None:
+                initial_lengths = lengths(before, before)
+            endpoint = lengths(before, after, edits)
+            missing = len(observed - kept)
+            value = utility(initial_lengths, endpoint, walks=walks, branches=branches,
+                            initial_walks=initial_walks, initial_branches=old.branch_excess,
+                            lost=missing, observed=len(observed))
+            details.update(resolved=endpoint.resolved, deleted=endpoint.deleted,
+                           extra=endpoint.extra, missing=missing, utility=value)
         veto = structural_veto(old, new, "split")
+        if (allow_completed_components and veto == "unresolved_fragmentation"
+                and safe_completion(old, new, initial_lengths, endpoint)):
+            details["completion_exception"] = True
+            veto = None
         if lost:
             veto = "missing_guide_crossing"
         elif not veto and walks < 0:
             veto = "more_unresolved_walks"
         elif not veto and min(local, gain) <= min_gain:
             veto = "score"
+        elif not veto and objective == "length" and details["utility"] <= 0:
+            veto = "utility"
         previous = result.trace[node.index]["gain"] if node.index is not None else 0.
         delta = gain - previous
         if monotone and delta <= min_gain:
@@ -195,8 +222,11 @@ def sequence_search(
         index = len(result.trace)
         result.trace.append(dict(parent=node.index, op=edit.edit_type, source=edit.source_ids,
                                  target=edit.target_ids, reason=edit.reason, gain=gain, delta=delta,
-                                 local=local, walks=walks, branches=branches, lost=lost, veto=veto))
+                                 local=local, walks=walks, branches=branches, lost=lost, veto=veto,
+                                 **details))
         rank = (walks, branches, local, gain, -len(edits))
+        if objective == "length":
+            rank = (details["utility"], *rank)
         if not veto and (best is None or rank > best):
             best = rank
             result.graph, result.edits, result.selected = g, edits, index
@@ -209,8 +239,10 @@ def sequence_search(
                 active.add(e.target)
             if e.target in touched and e.source not in touched:
                 active.add(e.source)
-        reward = (0.5 if not veto else 0.) + 0.45 * math.tanh(
-            (2*walks + branches - 3*lost + math.tanh(min(local, gain))) / 5)
+        signal = (2*walks + branches - 3*lost + math.tanh(min(local, gain))) / 5
+        if objective == "length":
+            signal = details["utility"]
+        reward = (0.5 if not veto else 0.) + 0.45 * math.tanh(signal)
         child = _State(g, active, edits, index, (-lost, *rank), reward)
         child.done = len(edits) >= depth or (monotone and delta <= min_gain)
         node.children.append(child)

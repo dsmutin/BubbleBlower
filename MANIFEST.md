@@ -141,6 +141,8 @@ The [multi-k search](docs/multik-search.md) can assign an ungrouped physical lin
 
 The [sequence probe](docs/sequence-search.md) can retain a temporarily worse split, pop or adjacent merge in a private trajectory. Count the moves and every attempt, including rollout moves. Apply the structural and score checks to any candidate stopping point relative to the original graph. Follow the initial neighbours through copies and ordered joins before checking required crossings. Keep all inverse edits together. With no acceptable endpoint return the parent. Topology-only joins on graphs without a colour dictionary require explicit opt-in and must never manufacture colours.
 
+The optional [length objective](docs/trajectory-reward.md) measures original unitig length in complete lines and circles. Credit an origin only once, and only if all its live occurrences are in complete components. Track lost origins and excess copies separately across joins. Required guide crossings remain mandatory. A soft hint is a positive observation, with no penalty for a pair that was never observed. The opt-in completion rule can admit a new complete component beside a remaining fork only under the documented fragmentation and conservation checks.
+
 ### The simplest split
 
 Read `split_priority` in the reason column of `edit_history.tsv` from left to right. Smaller wins at the first difference.
@@ -225,7 +227,7 @@ Compare topology, lineage and observations independently of generated IDs. Keep 
 
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.29.0.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.30.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |
