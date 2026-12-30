@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from bubbleblower.graph import AssemblyGraph, normalize_orientation
+from bubbleblower.graph import AssemblyGraph
+from bubbleblower.structure import contig_walks
 
 _RC = str.maketrans("ACGTNacgtn", "TGCANtgcan")
 
@@ -25,51 +26,20 @@ def _oriented(sequence: str, orientation: str) -> str:
 def contig_sequences(graph: AssemblyGraph) -> list[tuple[str, str]]:
     """Return ``(contig_id, sequence)`` in stable order."""
     sequences = {unitig.unitig_id: unitig.sequence for unitig in graph.cdbg.unitigs}
-    outgoing: dict[tuple[str, str], list] = {(unitig_id, strand): [] for unitig_id in sequences for strand in "+-"}
-    indeg = {(unitig_id, strand): 0 for unitig_id in sequences for strand in "+-"}
-    for link in graph.cdbg.links:
-        orientation = normalize_orientation(link.orientation)
-        source_strand, target_strand = orientation
-        outgoing[(link.source, source_strand)].append(link)
-        indeg[(link.target, target_strand)] += 1
-    starts = [
-        (unitig_id, strand)
-        for unitig_id in sorted(sequences)
-        for strand in "+-"
-        if indeg[(unitig_id, strand)] != 1 or len(outgoing[(unitig_id, strand)]) != 1
-    ]
-    if not starts and sequences:
-        starts = [(sorted(sequences)[0], "+")]
-    seen: set[str] = set()
-    records: list[tuple[str, str]] = []
-
-    def append_record(sequence: str) -> None:
+    records = []
+    for walk in contig_walks(graph):
+        pieces = [_oriented(sequences[uid], strand) for uid, strand in walk.nodes]
+        for i, overlap in enumerate(walk.overlaps):
+            if overlap is None:
+                raise ValueError(f"join after {walk.nodes[i][0]} has no overlap; refusing to invent a join")
+            if not 0 <= overlap <= min(len(pieces[i]), len(pieces[(i + 1) % len(pieces)])):
+                raise ValueError(f"overlap after {walk.nodes[i][0]} is outside the incident sequences")
+        # For circles consume the closing overlap once at the beginning.
+        sequence = "".join(piece[walk.overlaps[i - 1]:] if i or walk.circular else piece
+                           for i, piece in enumerate(pieces))
+        if not sequence:
+            raise ValueError("contig has no sequence left after consuming overlaps")
         records.append((f"contig_{len(records) + 1:05d}", sequence))
-
-    for start_node, start_strand in starts:
-        if start_node in seen:
-            continue
-        node, strand = start_node, start_strand
-        sequence = _oriented(sequences[node], strand)
-        seen.add(node)
-        while len(outgoing[(node, strand)]) == 1:
-            link = outgoing[(node, strand)][0]
-            nxt = link.target
-            nxt_strand = normalize_orientation(link.orientation)[1]
-            if indeg[(nxt, nxt_strand)] != 1 or nxt in seen:
-                break
-            if link.overlap is None:
-                raise ValueError(f"link {link.link_id} has no overlap; refusing to invent a join")
-            piece = _oriented(sequences[nxt], nxt_strand)
-            if link.overlap > len(piece):
-                raise ValueError(f"overlap on {link.link_id} is longer than the oriented target")
-            sequence += piece[link.overlap :]
-            seen.add(nxt)
-            node, strand = nxt, nxt_strand
-        append_record(sequence)
-    for unitig_id in sorted(sequences):
-        if unitig_id not in seen:
-            append_record(sequences[unitig_id])
     return records
 
 

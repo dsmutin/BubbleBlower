@@ -4,6 +4,37 @@ Two paths through an assembly graph can differ because of a sequencing error or 
 
 **BubbleBlower should remove errors while preserving supported alternatives.** It tries reversible changes, evaluates their effect on the whole graph and keeps a record of the decision. Leaving a bubble in place is a valid outcome.
 
+## What a resolved graph should look like
+
+A linear or circular molecule provides a useful ideal for each sufficiently supported path. A genome can span several molecules. An assembly can also stop at a repeat, at a break in coverage or at a genuine alternative. Keep a supported fork when no proposed route is justified.
+
+```mermaid
+flowchart LR
+    subgraph A["Resolved paths"]
+      L1((1)) --> L2((2)) --> L3((3))
+      C1((4)) --> C2((5)) --> C3((6)) --> C1
+      P((7))
+    end
+    L3 -. selected evidence .-> B["Candidate genome bin"]
+    C3 -. selected evidence .-> B
+    P -. insufficient evidence .-> U["Unassigned"]
+```
+
+Count physical ends after pairing reverse-complement records. A complete line has two open ends and no branch. A circle has none open and has one neighbour at each end. Report an isolated unitig separately. A long isolated sequence may itself be a complete contig. Track newly isolated sequences and breaks separately from those already present on input.
+
+**Prefer continuity with evidence.** A pop must justify the loss of a branch. A split must explain which connections travel together. A merge must preserve sequence, orientation, overlap and the evidence carried by its members. A graph can lose simple bubbles while gaining forks or superbubbles. Inspect all three, together with free ends, isolates and the fraction of units on complete lines and circles. No prescribed ratio of pops, splits and merges applies to every input.
+
+The [walk extractor](src/bubbleblower/structure.py) follows an adjacency only when it is unique on both physical ends. It records each unambiguous stretch, ring or single unitig in `contig_paths.tsv`. A single-unitig stretch bounded by forks still has neighbours. It is different from an isolated component. A circle is a candidate circular contig, subject to closure evidence. Sequence export requires known overlaps, including the closing join.
+
+### From contigs to bins
+
+This is a downstream design goal. BubbleBlower currently writes paths and topology summaries. It does not assign genome bins.
+
+* Keep one candidate contig per line or circle. Retain unresolved stretches and isolated sequences with their own identifiers. A bin can contain several contigs and points without adding any assembly edge between them.
+* Select evidence by **namespace and purpose**. An observed taxonomic profile, for example `kraken2`, `kaiju` or `metax`, may support common origin when the label resolution and confidence warrant it. A common higher taxon alone cannot distinguish genomes. Keep weak, conflicting or missing evidence unassigned.
+* Aggregate profiles by covered sequence length and the layer's measurement policy. Preserve the source graph and the graph immediately before each split as possible sources of guidance. Attribute shared sequence to its original members so copying a label cannot manufacture independent votes.
+* Nodes of one genome may have different degrees, lie in different components and occupy different positions. Use connectivity and read support as corroboration. Do not require positional similarity. A layer useful for routing paths may be unsuitable for binning. Evaluate bins against withheld MetaMetro truth only after assignments are fixed.
+
 ## One graph, two responsibilities
 
 [MetaMetro](https://github.com/dsmutin/metaMetro) owns assembly import, graph representations, mappings, colour definitions, benchmark builds, reference labels and benchmark evaluation. BubbleBlower owns the search over possible edits. The same search should work wherever MetaMetro can supply the required topology, sequences, colours and evidence. Each assembly backend still needs its own validation.
@@ -119,6 +150,17 @@ The priority orders the ends before scoring and breaks exact ties between split 
 
 Under the default launch rule the adjustment is `6 × (p_error − p_strain)` for a pop, `2 × p_strain` for a split and zero for either merge. A weak-link cut has its own cost. Exact ties between other candidates depend on enumeration order. The [graph-only debubblers](src/bubbleblower/debubblers.py) have a separate loop. They act on the first eligible bubble and can split both ends in one pass.
 
+### Local ranking with a global check
+
+The default remains global greedy search. Two experimental [search modes](src/bubbleblower/search.py) recompute weak components after each accepted change. Direction matters for the score even though a link connects its endpoints for component membership.
+
+1. Score the parent component, then all its surviving and newly created unitigs together. If the edit separates the component, every fragment stays in this comparison. Refit the coverage model on that scope.
+2. In `component` mode require raw and adjusted local gain to exceed the minimum. Apply the same two gates to the entire graph. Rank survivors by adjusted local gain and retain the whole-graph score in history. If the local favourite fails globally, the next eligible move can win.
+3. In `balanced` mode also reject a new isolate, a split that fails to reduce physical branching, or a new break or open end while the affected region still branches. Compacting a complete line into one unitig is allowed. Branching is the sum of connections beyond the first on each physical end.
+4. With `--search balanced --route-by sample`, try pairing incoming and outgoing links instead of copying the opposite side. Require the same distinct set of single labels on the two sides, one physical connection per label per side, consistent reverse twins and a complete assignment. Otherwise the ordinary proposal still faces the structural checks. This option routes links only. It never infers a bin or turns an input label into ground truth.
+
+See the [component comparison](docs/component-search.md) for controlled runs and limitations.
+
 ## Colour contracts
 
 MetaMetro supplies the palette and the [namespace policies](https://github.com/dsmutin/metaMetro/blob/6eebd9a/src/metametro/contracts/colouring.py). A colour ID identifies a particular label in that palette. Equal text in two namespaces does not make the labels interchangeable. A branch collects the union of IDs on its internal unitigs and links. The strain gate checks that every set is nonempty and their **total** intersection is empty. With three paths, two may still share a colour.
@@ -165,7 +207,7 @@ Compare topology, lineage and observations independently of generated IDs. Keep 
 
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.24.0.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.25.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |

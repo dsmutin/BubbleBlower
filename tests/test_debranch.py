@@ -238,3 +238,12 @@ def test_debranch_writes_cut_penalty_and_run_parameters(tmp_path) -> None:
     params = (tmp_path / "debranch.json").read_text(encoding="utf-8")
     assert "coverage_fraction" in params
     assert "accession" in params or "sample" in params
+
+
+@pytest.mark.parametrize("ranking", ["component", "balanced"])
+def test_cut_penalty_is_preserved_in_component_ranking(tmp_path, ranking):
+    graph = _false_link_graph(tmp_path)
+    run = greedy_search(graph, ranking=ranking, max_iterations=3)
+    assert [edit.edit_type for edit in run.edits] == ["debranch"]
+    assert run.scores[-1].cut < 0
+    assert run.edits[0].payload["component_gain"] == pytest.approx(run.edits[0].payload["global_gain"])

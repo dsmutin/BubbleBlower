@@ -21,7 +21,7 @@ def _require_coverage(graph, cdbg: str) -> None:
         )
 
 
-def _resolve_cli(cdbg: str | None, out_dir: str | None, search: str) -> dict:
+def _resolve_cli(cdbg: str | None, out_dir: str | None, search: str, route_by: str | None = None) -> dict:
     """Resolve one graph and optionally write the contracted tables."""
     from bubbleblower.fixtures import strain_bubble
     from bubbleblower.pipeline import load_assembly
@@ -38,7 +38,7 @@ def _resolve_cli(cdbg: str | None, out_dir: str | None, search: str) -> dict:
     elif search == "mcmc":
         found = mcmc_search(graph)
     else:
-        found = greedy_search(graph)
+        found = greedy_search(graph, ranking=search if search in {"component", "balanced"} else "global", route_by=route_by)
     if out_dir:
         write_result(found, out_dir)
     before = found.scores[0].total
@@ -117,10 +117,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", default=None, help="directory for resolved graph and TSV tables")
     parser.add_argument(
         "--search",
-        choices=("greedy", "beam", "mcmc", "none"),
+        choices=("greedy", "component", "balanced", "beam", "mcmc", "none"),
         default="greedy",
         help="search applied when --cdbg or --out-dir is set (default: greedy; none is a deprecated alias for greedy)",
     )
+    parser.add_argument("--route-by", help="pair incident links by one observed namespace in balanced search")
     parser.add_argument("--bootstrap", type=int, default=None, help="run B bootstrap replicates and write bootstrap/ tables")
     parser.add_argument(
         "--bootstrap-axes",
@@ -136,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     from bubbleblower.pipeline import run_demo
 
+    if args.route_by and (args.search != "balanced" or args.bootstrap is not None or not (args.out_dir or args.cdbg)):
+        parser.error("--route-by requires --search balanced with --cdbg or --out-dir and no bootstrap")
     if args.bootstrap is not None:
         result = _bootstrap_cli(
             args.cdbg,
@@ -148,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
             args.fastq,
         )
     elif args.cdbg or args.out_dir:
-        result = _resolve_cli(args.cdbg, args.out_dir, args.search)
+        result = _resolve_cli(args.cdbg, args.out_dir, args.search, args.route_by)
     else:
         result = run_demo()
     text = json.dumps(result, indent=2)

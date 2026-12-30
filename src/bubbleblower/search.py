@@ -15,14 +15,16 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 from bubbleblower.classify import LaunchDecision, Posterior, choose_launch_action, classify_bubble
+from bubbleblower.components import ComponentScores
 from bubbleblower.detect import Bubble, detect_bubbles
 from bubbleblower.edits import (
-    Edit, cut_link, merge_adjacent, merge_instances, pop_branch, split_groups_with_twins, split_instance,
+    Edit, cut_link, merge_adjacent, merge_instances, paired_split_groups, pop_branch, split_groups_with_twins, split_instance,
 )
 from bubbleblower.features import extract_features
 from bubbleblower.graph import AssemblyGraph, normalize_orientation
-from bubbleblower.ml_launch import GCN_MODES, LaunchGcnModel, classify_bubbles_gcn
+from bubbleblower.ml_launch import FORBIDDEN_COLOUR_NAMESPACES, GCN_MODES, LaunchGcnModel, classify_bubbles_gcn
 from bubbleblower.score import Score, score_graph
+from bubbleblower.structure import structural_veto, structure
 
 # Soft weight: classifier informs the optimiser, it does not pop.
 _POSTERIOR_WEIGHT = 6.0
@@ -116,6 +118,15 @@ def _prefer_split(candidate: Edit, previous: Edit | None) -> bool:
     )
 
 
+def _routing_palette(graph: AssemblyGraph, namespace: str) -> set[int]:
+    if namespace.strip().lower() in FORBIDDEN_COLOUR_NAMESPACES:
+        raise ValueError(f"reference namespace cannot guide splits: {namespace}")
+    ids = {int(r["color_id"]) for r in graph.cdbg.colors or [] if r["namespace"] == namespace}
+    if not ids:
+        raise ValueError(f"missing routing namespace: {namespace}")
+    return ids
+
+
 def propose_edits(
     graph: AssemblyGraph,
     bubble: Bubble,
@@ -124,6 +135,7 @@ def propose_edits(
     max_instances: int | None = None,
     deadline: float | None = None,
     skip_pairs: set[tuple[str, ...]] | None = None,
+    route_by: str | None = None,
 ) -> Iterator[tuple[AssemblyGraph, Edit]]:
     """Yield edits for ``bubble``, gated by ``decision`` when provided.
 
@@ -149,18 +161,23 @@ def propose_edits(
         )
     if decision is None or decision.action == "split":
         ends = []
+        palette = _routing_palette(graph, route_by) if route_by is not None else set()
         for end in ("source", "sink"):
-            try:
-                ends.append((split_priority(graph, bubble, end), end))
-            except ValueError:
-                continue
-        for priority, end in sorted(ends, key=lambda pair: pair[0]):
-            if deadline is not None and time.monotonic() >= deadline:
-                break
             groups = _groups_for(bubble, end)
             if groups is None:
                 continue
-            instance_id = bubble.source if end == "source" else bubble.sink
+            uid = bubble.source if end == "source" else bubble.sink
+            try:
+                priority = split_priority(graph, bubble, end)
+                paired = paired_split_groups(graph, uid, groups, palette) if palette else None
+                if paired:
+                    priority = (0, *priority[1:])
+                ends.append((priority, end, uid, paired or groups, bool(paired)))
+            except ValueError:
+                continue
+        for priority, end, instance_id, groups, paired in sorted(ends, key=lambda pair: pair[0]):
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             try:
                 edited, edit = split_instance(graph, instance_id, groups)
             except ValueError:
@@ -168,6 +185,9 @@ def propose_edits(
             edit.bubble_id = bubble.bubble_id
             edit.payload["split_priority"] = priority
             edit.reason += f" end={end} split_priority={priority}"
+            if paired:
+                edit.payload["route_by"] = route_by
+                edit.reason += f" paired_by={route_by}"
             yield edited, edit
 
 
@@ -725,12 +745,28 @@ def greedy_search(
     max_debranch: int = 1,
     debranch_fraction: float = _DEBRANCH_FRACTION,
     ml_model: LaunchGcnModel | None = None,
+    ranking: str = "global",
+    route_by: str | None = None,
+    candidate_trace: list[dict] | None = None,
 ) -> SearchResult:
-    """Accept the single best improving edit at each iteration.
+    """Accept a globally improving edit at each iteration.
+
+    With ranking="component", require local improvement, then check global
+    improvement and rank survivors by adjusted local gain. Optional candidate_trace
+    records both gains, including diagnostics for locally rejected candidates.
+    Ranking "balanced" also screens physical unitig ends for fragmentation.
 
     When ``frames`` is given, it receives a copy of the graph before the
     search and a copy after every accepted edit.
     """
+    if route_by is not None:
+        if ranking != "balanced":
+            raise ValueError("route_by requires balanced ranking")
+        _routing_palette(graph, route_by)
+    if ranking not in {"global", "component", "balanced"}:
+        raise ValueError(f"unknown greedy ranking: {ranking}")
+    if ranking != "global" and (min_score_gain < 0 or not math.isfinite(min_score_gain)):
+        raise ValueError("component ranking requires a finite nonnegative min_score_gain")
     started = time.monotonic()
     current = graph.copy()
     result = SearchResult(graph=current)
@@ -780,6 +816,64 @@ def greedy_search(
         scored_any = False
         seen_adjacent: set[tuple[str, ...]] = set()
         complete = True
+
+        local = ComponentScores(current) if ranking != "global" else None
+        shapes = {}
+
+        def consider(candidate: AssemblyGraph, edit: Edit, adjust: float) -> None:
+            nonlocal best_graph, best_score, best_delta, best_edit
+            local_gain = None
+            is_cut = edit.edit_type == "debranch"
+            local_ok = True
+            veto = None
+            if local is not None:
+                before, parent_score, after = local.views(candidate, edit)
+                # Previous cut penalties and debt cancel in a marginal gain.
+                if is_cut:
+                    trial = _score_debranch(parent_score.colour, after, edit, 1, result.edits, before)
+                else:
+                    trial = score_graph(after)
+                local_gain = trial.total - parent_score.total
+                local_ok = local_gain > min_score_gain and local_gain + adjust > min_score_gain
+                if ranking == "balanced" and local_ok:
+                    if id(before) not in shapes:
+                        shapes[id(before)] = structure(before)
+                    veto = structural_veto(shapes[id(before)], structure(after), edit.edit_type)
+                if (not local_ok or veto) and candidate_trace is None:
+                    return
+
+            if is_cut:
+                scored = _score_debranch(
+                    base.colour, candidate, edit, cuts + 1, result.edits, current, colour_debt
+                )
+            else:
+                scored = score_graph(candidate)
+                if cuts:
+                    scored = _score_with_cut(_apply_colour_debt(scored, colour_debt), cuts)
+            if _deadline(max_runtime_s, started):
+                return
+            raw = scored.total - base.total
+            global_ok = raw > min_score_gain and raw + adjust > min_score_gain
+            if candidate_trace is not None:
+                candidate_trace.append(dict(
+                    iteration=iteration, operation=edit.edit_type, sources=edit.source_ids,
+                    bubble=edit.bubble_id, reason=edit.reason, local_gain=local_gain,
+                    global_gain=raw, adjustment=adjust, local_ok=local_ok if local else None,
+                    global_ok=global_ok, structural_veto=veto,
+                ))
+            if not local_ok or not global_ok or veto:
+                return
+            delta = (raw if local_gain is None else local_gain) + adjust
+            if delta > best_delta or (delta == best_delta and _prefer_split(edit, best_edit)):
+                best_delta = delta
+                best_graph = candidate
+                best_edit = edit
+                best_score = scored
+                if local_gain is not None:
+                    edit.payload["component_gain"] = local_gain
+                    edit.payload["global_gain"] = raw
+                    edit.reason += f" component_gain={local_gain:.9g} global_gain={raw:.9g}"
+
         for bubble in bubbles:
             if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
                 complete = False
@@ -791,6 +885,7 @@ def greedy_search(
                 current,
                 bubble,
                 decision=decision,
+                route_by=route_by,
                 max_instances=max_instances,
                 deadline=None if max_runtime_s is None else started + max_runtime_s,
                 skip_pairs=seen_adjacent,
@@ -804,22 +899,10 @@ def greedy_search(
                     break
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
-                scored = score_graph(candidate)
-                if cuts:
-                    scored = _apply_colour_debt(scored, colour_debt)
-                    scored = _score_with_cut(scored, cuts)
-                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                consider(candidate, edit, _edit_adjust(edit, posterior, decision))
+                if _deadline(max_runtime_s, started):
                     complete = False
                     break
-                raw = scored.total - base.total
-                if raw <= min_score_gain:
-                    continue
-                delta = raw + _edit_adjust(edit, posterior, decision)
-                if delta > best_delta or (delta == best_delta and _prefer_split(edit, best_edit)):
-                    best_delta = delta
-                    best_graph = candidate
-                    best_edit = edit
-                    best_score = scored
             if not complete:
                 break
         if complete and _free_merges_allowed(decisions) and (
@@ -836,22 +919,10 @@ def greedy_search(
                     break
                 if len(candidate.cdbg.unitigs) > max_instances:
                     continue
-                scored = score_graph(candidate)
-                if cuts:
-                    scored = _apply_colour_debt(scored, colour_debt)
-                    scored = _score_with_cut(scored, cuts)
-                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                consider(candidate, edit, 0.0)
+                if _deadline(max_runtime_s, started):
                     complete = False
                     break
-                raw = scored.total - base.total
-                if raw <= min_score_gain:
-                    continue
-                delta = raw + _edit_adjust(edit, None, None)
-                if delta > best_delta:
-                    best_delta = delta
-                    best_graph = candidate
-                    best_edit = edit
-                    best_score = scored
         if complete and cuts < max_debranch:
             for candidate, edit in propose_debranch(
                 current,
@@ -866,20 +937,10 @@ def greedy_search(
                     complete = False
                     break
                 scored_any = True
-                scored = _score_debranch(
-                    base.colour, candidate, edit, cuts + 1, result.edits, current, colour_debt
-                )
-                if max_runtime_s is not None and time.monotonic() >= started + max_runtime_s:
+                consider(candidate, edit, 0.0)
+                if _deadline(max_runtime_s, started):
                     complete = False
                     break
-                raw = scored.total - base.total
-                if raw <= min_score_gain:
-                    continue
-                if scored.total - base.total > best_delta:
-                    best_delta = scored.total - base.total
-                    best_graph = candidate
-                    best_edit = edit
-                    best_score = scored
         if complete:
             expanded_current = current
         if best_graph is None and not scored_any and not _free_merges_allowed(decisions):

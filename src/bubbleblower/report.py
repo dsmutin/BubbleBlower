@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 from metametro.formats.cdbg.io import dump_cdbg
 
 from bubbleblower.search import SearchResult
+from bubbleblower.structure import contig_walks, structure
 
 
 def _write_tsv(path: Path, header: list[str], rows: list[list[str]]) -> None:
@@ -22,6 +24,23 @@ def write_result(result: SearchResult, directory: str | Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
     resolved = root / "resolved"
     dump_cdbg(result.graph.cdbg, resolved)
+    (root / "structure.json").write_text(
+        json.dumps(asdict(structure(result.graph)), indent=2) + "\n", encoding="utf-8"
+    )
+    walks = contig_walks(result.graph)
+    _write_tsv(
+        root / "contig_paths.tsv",
+        ["contig_id", "shape", "ordinal", "unitig_id", "strand", "overlap_to_next"],
+        [
+            [
+                f"contig_{i:05d}", "circle" if walk.circular else "point" if len(walk.nodes) == 1 else "line",
+                str(j), uid, strand,
+                str(walk.overlaps[j]) if j < len(walk.overlaps) and walk.overlaps[j] is not None else "",
+            ]
+            for i, walk in enumerate(walks, 1)
+            for j, (uid, strand) in enumerate(walk.nodes)
+        ],
+    )
     _write_tsv(
         resolved / "node_coverage.tsv",
         ["unitig_id", "coverage"],

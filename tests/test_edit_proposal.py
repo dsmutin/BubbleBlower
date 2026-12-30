@@ -13,6 +13,7 @@ from bubbleblower.edits import (
     cut_link,
     merge_adjacent,
     merge_instances,
+    paired_split_groups,
     pop_branch,
     revert,
     split_instance,
@@ -608,3 +609,24 @@ def test_split_apportions_copied_edges_but_moves_named_edges_intact():
     edited, edit = split_instance(graph, graph.unitig_id_for_member("R"), [["eL1R"], ["eL2R"]])
     assert sorted(float(r["weight"]) for r in edited.cdbg.color_weights) == [0.25, 0.3, 0.55]
     assert revert(edited, edit).cdbg.color_weights == graph.cdbg.color_weights
+
+
+@pytest.mark.mandatory
+def test_observed_labels_pair_both_ends_only_on_a_bijection():
+    from bubbleblower.structure import structure
+
+    graph = _splittable_repeat()
+    uid = graph.unitig_id_for_member("R")
+    groups = [["eL1R"], ["eL2R"]]
+    matched = paired_split_groups(graph, uid, groups, {0, 1})
+    assert matched == [["eL1R", "eRO1"], ["eL2R", "eRO2"]]
+    child, edit = split_instance(graph, uid, matched)
+    assert structure(child).lines == 2
+    assert structure(child).branch_excess == 0
+    assert len(child.cdbg.links) == len(graph.cdbg.links)
+    assert semantic_signature(revert(child, edit)) == semantic_signature(graph)
+    graph.cdbg.links.reverse()
+    assert paired_split_groups(graph, uid, groups, {0, 1}) == matched
+    assert paired_split_groups(graph, uid, groups, {0}) is None
+    graph.link("eRO2").color_ids = [0]
+    assert paired_split_groups(graph, uid, groups, {0, 1}) is None

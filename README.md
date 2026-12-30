@@ -19,11 +19,11 @@ Strain variation and sequencing error both appear as bubbles: two or more paths 
 2. **Detect** bubbles between a shared source and sink.
 3. **Classify** each bubble. Two Bayesian posteriors exist: `coverage` (Poisson coverage, model `coverage-poisson-1`) and `multimodal` (coverage plus colour equality, long-read linkage, and k-mer support). They return probabilities and do not edit the graph. `choose_launch_action` turns a posterior into `merge`, `split`, or `none`.
 4. **Search** reversible edits. A `merge` decision proposes a pop of the minor branch and a colour-union merge. An adjacent colour-union merge joins two unitigs and keeps both colour sets. Two bubble unitigs merge only when their sequences match. A `split` decision tries each shared end in [order of simplicity](MANIFEST.md#the-simplest-split). Each layer follows its [MetaMetro colour contract](MANIFEST.md#colour-contracts). A `none` decision proposes no edit. Search can also cut one link with `cut_link` when the link colour is unsupported in the `sample` or `accession` namespace and its coverage is below 0.05 of the lower endpoint coverage. A cut leaves both unitig colour sets unchanged. Greedy and beam search keep an edit only when the global score rises. MCMC may accept a downhill move and returns the best state. Same-colour unitig merging lives separately in `debubblers.compact_same_colour` via `edits.merge_adjacent`.
-5. **Write** the resolved ToCUMG and three tables: `bubble_results.tsv`, `edit_history.tsv`, `state_scores.tsv`.
+5. **Write** the resolved ToCUMG, `bubble_results.tsv`, `edit_history.tsv` and `state_scores.tsv`. See `structure.json` for whole components and `contig_paths.tsv` for oriented walks, circles and singletons.
 
 Graph-only modes `kmer_divergence` and `colour_topology` are fixed thresholds on sequence and colour. They label a simple bubble as error, variation, or multi, then pop, retain, or split. They are not a trained model.
 
-The [edit-order audit](docs/edit-order.md) replays alternative first moves and explains when a split stops improving the global score. Start with `python -m bubbleblower.order_audit bubble_strain_3_n50 --layer composition --trace-splits`.
+[Component search](docs/component-search.md) ranks moves locally and checks them globally. The experimental `balanced` mode also screens for fragmentation. The [edit-order audit](docs/edit-order.md) replays alternative first moves and explains when a split stops improving the global score. Start with `python -m bubbleblower.order_audit bubble_strain_3_n50 --layer composition --trace-splits`.
 
 ## What the implementation is expected to do
 
@@ -54,7 +54,7 @@ bubbleblower --cdbg path/to/cdbg --out-dir out --bootstrap 20 --bootstrap-axes r
 bubbleblower -o result.json
 ```
 
-With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, pass either a CDBG directory holding `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`), or a MetaMetro bench directory (or its `cdbg/` beside a sibling `../cfa/`) so coverage is adopted from the CFA. Otherwise the CLI stops with a `ValueError` naming the missing table.
+With no graph, `bubbleblower` classifies the built-in strain bubble and prints JSON (`status`, `ok`, `decision`). `--search` is `greedy` (default), `component`, `balanced`, `beam`, or `mcmc`; `none` is a deprecated alias for `greedy`. With `--cdbg`, pass either a CDBG directory holding `node_coverage.tsv` (`unitig_id`, `coverage`) and `link_coverage.tsv` (`link_id`, `coverage`), or a MetaMetro bench directory (or its `cdbg/` beside a sibling `../cfa/`) so coverage is adopted from the CFA. Otherwise the CLI stops with a `ValueError` naming the missing table.
 
 ### Bootstrap confidence (`--bootstrap B`)
 

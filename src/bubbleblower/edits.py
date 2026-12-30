@@ -1224,6 +1224,40 @@ def _resolve_split_colours(
     return [list(original_colors) for _ in range(n_groups)], [None] * n_groups
 
 
+def paired_split_groups(
+    graph: AssemblyGraph, uid: str, groups: list[list[str]], palette: set[int]
+) -> list[list[str]] | None:
+    """Match both ends only on a complete bijection of unique observed labels."""
+    if any(len(group) != 1 for group in groups):
+        return None
+    wanted = {group[0] for group in groups}
+    routes = [{}, {}]
+    used = set()
+    for link in graph.cdbg.links:
+        if uid not in (link.source, link.target) or link.link_id in used:
+            continue
+        if link.source == link.target:
+            return None
+        ori = normalize_orientation(link.orientation)
+        side = int(ori[0] == "+" if link.source == uid else ori[1] == "-")
+        pair = _cut_twins(graph, link.link_id)
+        used.update(pair)
+        colours = palette.intersection(link.color_ids)
+        if len(colours) != 1 or any(palette.intersection(graph.link(e).color_ids) != colours for e in pair):
+            return None
+        cid = next(iter(colours))
+        if cid in routes[side]:
+            return None
+        routes[side][cid] = next((e for e in pair if e in wanted), link.link_id)
+    if routes[0].keys() != routes[1].keys() or len(routes[0]) != len(groups):
+        return None
+    for side in (0, 1):
+        if set(routes[side].values()) == wanted:
+            mates = {lid: routes[1 - side][cid] for cid, lid in routes[side].items()}
+            return [[lid, mates[lid]] for lid, in groups]
+    return None
+
+
 def split_groups_with_twins(graph: AssemblyGraph, groups: list[list[str]]) -> list[list[str]]:
     """Move a stored reverse-complement link with its forward representative."""
     expanded = []
