@@ -8,6 +8,7 @@ from bubbleblower.detect import detect_bubbles
 from bubbleblower.edits import revert
 from bubbleblower.fixtures import TAXA, error_bubble
 from bubbleblower.graph import records_to_tocumg, semantic_signature
+from bubbleblower.junction import junction_beam
 from bubbleblower.order_audit import fingerprints
 from bubbleblower.report import write_result
 from bubbleblower.search import greedy_search, propose_edits
@@ -98,3 +99,22 @@ def test_pop_completes_a_line_and_removes_all_unresolved_walks():
 def test_cli_exposes_continuity_and_explicit_routing(tmp_path):
     assert main(["--search", "continuity", "--route-by", "sample", "--out-dir", str(tmp_path)]) == 0
     assert (tmp_path / "edit_history.tsv").exists()
+
+
+def test_targeted_beam_can_recover_a_losing_first_move_and_undo_both_steps():
+    g = _junction()
+    uid = g.unitig_id_for_member("S")
+    root = semantic_signature(g)
+    result = junction_beam(g, uid, width=2)
+    winner = result.trace[result.selected]
+    assert winner["kind"] == "join" and winner["global_gain"] > 0
+    assert result.trace[winner["parent"]]["local_gain"] < 0
+    assert {row["parent"] for row in result.trace if row["kind"] == "join"} == {0, 1}
+    undone = result.graph
+    for edit in reversed(result.edits):
+        undone = revert(undone, edit)
+    assert semantic_signature(undone) == root == semantic_signature(g)
+    assert len(junction_beam(g, uid, depth=1).edits) == 1
+    limited = junction_beam(g, uid, max_trials=1)
+    assert limited.truncated and not limited.edits
+    assert semantic_signature(limited.graph) == root

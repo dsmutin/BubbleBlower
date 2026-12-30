@@ -131,6 +131,12 @@ In [search](src/bubbleblower/search.py), a step starts from the current graph. D
 | Parallel merge | Compare single-unitig branches with equal strand, identical oriented sequence and equal overlap profiles. Require compatible incident links and matching member boundaries. Keep the first instance in the pair. |
 | Adjacent merge | Try a forward link with known overlap, a unique exit and a unique entrance. Validate the matching sequence and the reverse strand. Search also tries adjacent merges outside bubbles if every launch is `merge` or there are no bubbles. |
 
+### Junctions with many neighbours
+
+A high degree signals uncertainty. For `b` branches at a junction with `d` distinct physical connections, ordinary copying creates `b + b(d − b)` contacts in the absence of self-loops and repeated neighbours. A ten-link junction participating in a two-branch bubble can therefore end up with 18 contacts across two copies.
+
+The separate [junction probe](docs/junction-search.md) can test several two-sided distributions at an explicitly selected node, including nodes outside launched bubbles. It keeps temporary losses private, compares a new join or a second nearby split against the original parent, and retains the parent when no complete endpoint qualifies. It preserves the current layer contracts. Never count copied observations as independent evidence. A second k from the same run can reveal a contradiction or leave several alternatives plausible. Lack of a later match is insufficient grounds for deleting a branch. Neither the probe nor its experimental learned ranking changes the automatic launch rule.
+
 ### The simplest split
 
 Read `split_priority` in the reason column of `edit_history.tsv` from left to right. Smaller wins at the first difference.
@@ -215,7 +221,7 @@ Compare topology, lineage and observations independently of generated IDs. Keep 
 
 ## Thirteen contracts
 
-These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.26.0.
+These are requirements for the design. The [implementation limits](#implementation-limits) below identify gaps in version 0.27.0.
 
 | Contract | What a caller should be able to rely on |
 | --- | --- |
